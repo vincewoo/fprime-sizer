@@ -24,6 +24,7 @@ class ProjectLayout:
     library_dirs: list[Path] = field(default_factory=list)
     settings_file: Optional[Path] = None
     notes: list[str] = field(default_factory=list)
+    toolchain: Optional[str] = None
 
     @property
     def default_config_dir(self) -> Optional[Path]:
@@ -65,11 +66,13 @@ def discover(
     settings = _find_settings(dep)
     cfg_fprime = cfg_project = cfg_config = None
     cfg_libs: list[Path] = []
+    toolchain: Optional[str] = None
     if settings:
         parser = configparser.ConfigParser()
         parser.read(settings)
         sec = parser["fprime"] if parser.has_section("fprime") else {}
         base = settings.parent
+        toolchain = (sec.get("default_toolchain") or "").strip() or None
 
         def rel(v: str) -> Path:
             return (base / v.strip()).resolve()
@@ -103,7 +106,49 @@ def discover(
     if conf is None and (proj / "config").is_dir() and proj != root:
         conf = proj / "config"
     libs = [Path(lib).resolve() for lib in libraries] or cfg_libs
-    return ProjectLayout(dep, root, proj, conf, libs, settings, notes)
+    if not _is_deployment_dir(dep):
+        inner = _find_deployment_dirs(dep, [p for p in (root, *libs) if p])
+        if len(inner) == 1:
+            dep = inner[0]
+            notes.append(f"Using deployment {dep} (the only one under the given directory)")
+    if conf is None:
+        conf = _find_config_dir(proj, [p for p in (root, *libs) if p])
+        if conf:
+            notes.append(f"Using project config dir {conf} (auto-detected; override with --config-dir)")
+    return ProjectLayout(dep, root, proj, conf, libs, settings, notes, toolchain)
+
+
+def _find_deployment_dirs(base: Path, avoid: list[Path]) -> list[Path]:
+    found: list[Path] = []
+    for dirpath, dirnames, _ in os.walk(base):
+        d = Path(dirpath).resolve()
+        dirnames[:] = [n for n in dirnames
+                       if n not in SKIP_DIR_NAMES and not n.startswith(("build-", ".")) and (d / n).resolve() not in avoid]
+        if _is_deployment_dir(d):
+            found.append(d)
+            dirnames[:] = []
+    return found
+
+
+def _find_config_dir(proj: Path, avoid: list[Path]) -> Optional[Path]:
+    """A dir under the project (usually `config/`, but e.g. `config-myproject/`) holding F´'s AcConstants.fpp override."""
+    found: list[Path] = []
+    for dirpath, dirnames, filenames in os.walk(proj):
+        d = Path(dirpath).resolve()
+        dirnames[:] = [n for n in dirnames
+                       if n not in SKIP_DIR_NAMES and not n.startswith(("build-", ".")) and (d / n).resolve() not in avoid]
+        if "AcConstants.fpp" in filenames:
+            found.append(d)
+    return min(found, key=lambda p: (len(p.parts), p.name != "config")) if found else None
+
+
+def _platform_key(path: Path) -> Optional[tuple[str, ...]]:
+    """For `.../cmake/platform/<name>/<rest>` return `<rest>`; F´ builds select one <name>."""
+    parts = path.parts
+    for i in range(len(parts) - 3):
+        if parts[i] == "cmake" and parts[i + 1] == "platform":
+            return parts[i + 3:]
+    return None
 
 
 def _is_deployment_dir(path: Path) -> bool:
@@ -171,12 +216,26 @@ def collect_fpp_files(layout: ProjectLayout, excludes: Iterable[str] = (), extra
                 seen.add(f)
                 files.append(f)
 
-    # Config: project config dir overrides same-named files from default/config.
+    # A build selects a single platform: when several cmake/platform/<name>/ trees define
+    # the same file (Platform/PlatformTypes.fpp), keep the one from the last root
+    # (libraries/project override the framework).
+    chosen: dict[tuple[str, ...], Path] = {}
+    for f in files:
+        key = _platform_key(f)
+        if key is not None:
+            chosen[key] = f
+    files = [f for f in files if (k := _platform_key(f)) is None or chosen[k] == f]
+
+    # Config: project config dir overrides same-named files from default/config and from
+    # framework/library trees (e.g. Svc/Subtopologies/CdhCore/CdhCoreConfig/CdhCoreConfig.fpp).
     default_cfg = layout.default_config_dir
     if layout.config_dir and layout.config_dir.is_dir() and default_cfg and layout.config_dir != default_cfg:
-        override = {p.name for p in layout.config_dir.glob("*.fpp")}
-        files = [f for f in files if not (f.parent == default_cfg.resolve() and f.name in override)]
-        for p in sorted(layout.config_dir.glob("*.fpp")):
+        cfg = layout.config_dir.resolve()
+        override = {p.name for p in cfg.rglob("*.fpp")}
+        upstream = [r.resolve() for r in ([layout.fprime_root] if layout.fprime_root else []) + list(layout.library_dirs)]
+        files = [f for f in files
+                 if not (f.name in override and f.parent != cfg and any(u in f.parents for u in upstream))]
+        for p in sorted(layout.config_dir.rglob("*.fpp")):
             if p.resolve() not in seen:
                 files.append(p.resolve())
     for e in extra:

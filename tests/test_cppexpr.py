@@ -37,3 +37,29 @@ def test_find_calls_and_dividers():
     assert cppexpr.find_calls(code, "Ns::frameAccumulator", "configure") == [["det", "1", "alloc", "Cfg::size"]]
     assert cppexpr.extract_divider_sets(code) == {"divs": [("1", "0"), ("2", "0"), ("4", "1")]}
     assert cppexpr.using_namespaces("using namespace ComCcsds;") == ["ComCcsds"]
+
+
+def test_bin_initializer_and_consts():
+    code = """
+    static const U32 ALLOC = 1024;
+    static const Svc::BufferManager::BufferBins BINS = { { ALLOC, 20 } };
+    """
+    assert cppexpr.extract_cpp_consts(code)["ALLOC"] == "1024"
+    assert cppexpr.extract_bin_initializers(code) == {"BINS": {"0": {"bufferSize": "ALLOC", "numBuffers": "20"}}}
+
+
+def test_expand_entry_code_loop_and_alias():
+    code = """
+    for (FwIndexType i = 0; i < Svc::ComQueue::COM_PORT_COUNT; i++) {
+        t.entries[i].depth = Cfg::unused;
+        t.entries[i].priority = 1;
+    }
+    Svc::ComQueue::QueueConfigurationEntry& hub = t.entries[Svc::ComQueue::COM_PORT_COUNT + 0];
+    hub.depth = 5;
+    hub.priority = 0;
+    """
+    consts = {"Svc.ComQueue.COM_PORT_COUNT": 2, "Cfg.unused": 1}
+    entries = cppexpr.extract_entries(cppexpr.expand_entry_code(code, consts.get))
+    assert entries["0"] == {"depth": "Cfg::unused", "priority": "1"}
+    assert entries["1"]["depth"] == "Cfg::unused"
+    assert entries["Svc::ComQueue::COM_PORT_COUNT + 0"] == {"depth": "5", "priority": "0"}

@@ -254,6 +254,7 @@ def load(layout: ProjectLayout, topology: Optional[str] = None, excludes: Iterab
         deployment_dir=str(layout.deployment_dir),
         fprime_root=str(layout.fprime_root) if layout.fprime_root else None,
         fpp_files=len(files),
+        toolchain=layout.toolchain,
     )
     dep.notes += layout.notes
     for name in FPP_CONSTANTS:
@@ -523,10 +524,18 @@ def _buffer_pool(ld: _Loader, dep: Deployment, inst: Instance, cpp_text: str) ->
             if args:
                 var = args[-1].split("::")[-1].split(".")[-1].strip("&* ")
                 sub = "\n".join(line for line in cpp_text.splitlines() if var in line)
-                raw = cppexpr.extract_bins(sub)
+                raw = cppexpr.extract_bins(sub) or cppexpr.extract_bin_initializers(cpp_text).get(var, {})
                 if raw:
                     break
-    res = ld.resolver(scopes)
+    cpp_consts = cppexpr.extract_cpp_consts(cpp_text)
+    base_res = ld.resolver(scopes)
+
+    def res(name: str) -> Optional[int]:
+        v = base_res(name)
+        if v is None and name.split(".")[-1] in cpp_consts:
+            v = cppexpr.evaluate(cpp_consts[name.split(".")[-1]], base_res)
+        return v
+
     indexed = []
     for idx_expr, fields in raw.items():
         idx = cppexpr.evaluate(idx_expr, res)
@@ -547,10 +556,20 @@ def _buffer_pool(ld: _Loader, dep: Deployment, inst: Instance, cpp_text: str) ->
 def _comqueue(ld: _Loader, dep: Deployment, inst: Instance) -> ComQueueConfig:
     cfg = ComQueueConfig(instance=inst.name)
     code = "\n".join(inst.phase_code.values())
-    res = ld.resolver(inst.settings.get("scopes", []))
+    base_res = ld.resolver(inst.settings.get("scopes", []))
     n_com = dep.constants.get("ComQueueComPorts")
     n_buf = dep.constants.get("ComQueueBufferPorts")
-    raw = cppexpr.extract_entries(code)
+
+    def res(name: str) -> Optional[int]:
+        v = base_res(name)
+        if v is None:
+            if name.endswith("ComQueue.COM_PORT_COUNT"):
+                return n_com
+            if name.endswith("ComQueue.BUFFER_PORT_COUNT"):
+                return n_buf
+        return v
+
+    raw = cppexpr.extract_entries(cppexpr.expand_entry_code(code, res))
     entries: dict[int, ComQueueEntry] = {}
     for idx_expr, fields in raw.items():
         idx = cppexpr.evaluate(idx_expr, res)

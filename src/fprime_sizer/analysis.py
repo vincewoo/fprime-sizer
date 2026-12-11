@@ -530,16 +530,23 @@ class _Analyzer:
         for rg in self.dep.rate_groups:
             if rg.divider:
                 rg.rate_hz = self.dep.base_rate_hz / rg.divider
+        inverted = self.opts.lower_priority_is_higher
+        if inverted is None:
+            inverted = "vxworks" in (self.dep.toolchain or "").lower()
         active = [rg for rg in self.dep.rate_groups if rg.component == "Svc.ActiveRateGroup" and rg.rate_hz and rg.priority is not None]
         for a in active:
-            slower = [b for b in active if a.rate_hz > b.rate_hz and a.priority < b.priority]
+            if inverted:
+                slower = [b for b in active if a.rate_hz > b.rate_hz and a.priority > b.priority]
+            else:
+                slower = [b for b in active if a.rate_hz > b.rate_hz and a.priority < b.priority]
             if slower:
-                top = max(b.priority for b in slower)
+                top = min(b.priority for b in slower) - 1 if inverted else max(b.priority for b in slower) + 1
                 names = ", ".join(f"{b.instance} ({_hz(b.rate_hz)}, priority {b.priority})" for b in slower)
                 self.find("R001", "warning", "rategroup", a.instance, "Rate-monotonic priority violation",
                           f"{a.instance} runs at {_hz(a.rate_hz)} with priority {a.priority}, below slower rate group(s) {names}. "
-                          f"Faster rate groups should have higher priority.",
-                          current=a.priority, suggested=top + 1)
+                          f"Faster rate groups should have higher priority"
+                          + (" (lower number = higher priority on this toolchain)." if inverted else "."),
+                          current=a.priority, suggested=top)
         if not self.tel:
             return
         for rg in self.dep.rate_groups:

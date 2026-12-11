@@ -4,6 +4,7 @@ Example ``sizer-hints.toml``::
 
     margin = 1.25          # safety factor applied to every estimate
     base_rate_hz = 10      # rate of the rate group driver's input tick
+    lower_priority_is_higher = true   # VxWorks-style priorities (auto-detected from settings.ini toolchain)
     event_burst = 20       # events emitted back-to-back in a burst
     burst_cycles = 2       # downlink cycles of backlog a ComQueue entry should absorb
 
@@ -37,6 +38,7 @@ from . import knowledge
 class Options:
     margin: float = 1.25
     base_rate_hz: Optional[float] = None
+    lower_priority_is_higher: Optional[bool] = None
     event_burst: int = knowledge.DEFAULT_EVENT_BURST
     burst_cycles: int = knowledge.DEFAULT_BURST_CYCLES
     burst: dict[str, int] = field(default_factory=dict)
@@ -55,6 +57,8 @@ def load_hints(path: Optional[str], opts: Optional[Options] = None) -> Options:
     for key in ("margin", "base_rate_hz"):
         if key in data:
             setattr(opts, key, float(data[key]))
+    if "lower_priority_is_higher" in data:
+        opts.lower_priority_is_higher = bool(data["lower_priority_is_higher"])
     for key in ("event_burst", "burst_cycles"):
         if key in data:
             setattr(opts, key, int(data[key]))

@@ -164,3 +164,43 @@ def extract_divider_sets(code: str) -> dict[str, list[tuple[str, str]]]:
             pairs = [(v.strip(), "0") for v in body.strip("{} ").split(",") if v.strip()]
         out[name] = pairs
     return out
+
+
+_BIN_INIT = re.compile(r"BufferBins\s+(\w+)\s*=\s*(\{.*?\})\s*;", re.S)
+_CPP_CONST = re.compile(r"(?:static\s+)?(?:constexpr|const)\s+(?:static\s+)?[\w:]+\s+(\w+)\s*=\s*([^;{}]+);")
+_ENTRY_ALIAS = re.compile(r"[\w:]+\s*&\s*(\w+)\s*=\s*\w+(?:\.|->)entries\s*\[\s*([^\]]+?)\s*\]\s*;")
+_FOR_LOOP = re.compile(
+    r"for\s*\(\s*(?:[\w:]+\s+)?(\w+)\s*=\s*([^;]+?)\s*;\s*\1\s*<\s*([^;]+?)\s*;[^)]*\)\s*\{([^{}]*)\}", re.S)
+
+
+def extract_bin_initializers(code: str) -> dict[str, dict[str, dict[str, str]]]:
+    """``BufferBins NAME = {{size, count}, ...};`` -> {NAME: {"0": {"bufferSize": .., "numBuffers": ..}, ...}}."""
+    out: dict[str, dict[str, dict[str, str]]] = {}
+    for name, body in _BIN_INIT.findall(strip_comments(code)):
+        pairs = re.findall(r"\{\s*([^,{}]+?)\s*,\s*([^,{}]+?)\s*\}", body)
+        if pairs:
+            out[name] = {str(i): {"bufferSize": s, "numBuffers": c} for i, (s, c) in enumerate(pairs)}
+    return out
+
+
+def extract_cpp_consts(code: str) -> dict[str, str]:
+    """``static const U32 NAME = expr;`` -> {NAME: expr}."""
+    return {n: e.strip() for n, e in _CPP_CONST.findall(strip_comments(code))}
+
+
+def expand_entry_code(code: str, resolve: Resolver) -> str:
+    """Rewrite ``Type& e = t.entries[N]; e.depth = ..`` and ``for (i..) t.entries[i].depth = ..`` into plain
+    ``entries[N].depth = ..`` assignments so :func:`extract_entries` sees them."""
+    code = strip_comments(code)
+    for alias, idx in _ENTRY_ALIAS.findall(code):
+        code = re.sub(r"\b" + re.escape(alias) + r"\s*\.\s*(depth|priority)\b", lambda m: f"entries[{idx}].{m.group(1)}", code)
+
+    def unroll(m: re.Match) -> str:
+        var, start, end, body = m.groups()
+        lo, hi = evaluate(start, resolve), evaluate(end, resolve)
+        if lo is None or hi is None or hi - lo > 4096:
+            return m.group(0)
+        pat = re.compile(r"entries\s*\[\s*" + re.escape(var) + r"\s*\]")
+        return "\n".join(pat.sub(f"entries[{k}]", body) for k in range(lo, hi))
+
+    return _FOR_LOOP.sub(unroll, code)
