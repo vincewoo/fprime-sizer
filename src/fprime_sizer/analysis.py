@@ -153,12 +153,45 @@ class _Analyzer:
                     b = 1
                 total += b
             return max(total, n), "; ".join(parts) or f"one message per connected caller ({n})"
+        if inst.component == "Svc.DpWriter" and port.name == "bufferSendIn":
+            total, parts = 0, []
+            for c in conns:
+                direct, reaching, why = self.dp_containers_into_writer(c)
+                total += direct
+                parts.append(why)
+            return max(total, n), "; ".join(parts)
+        if inst.component == "Svc.DpCatalog" and port.name == "addToCat":
+            total, parts = 0, []
+            for c in conns:
+                w = self.dep.instances.get(c.src)
+                k = 0
+                if w is not None and w.component == "Svc.DpWriter":
+                    k = sum(self.dp_containers_into_writer(wc)[1] for wc in self.dep.connections_into(w.name, "bufferSendIn"))
+                k = max(k, 1)
+                total += k
+                parts.append(f"{c.src.split('.')[-1]} {k}")
+            return total, "one dpWritten per container written while the catalog is busy (" + ", ".join(parts) + ")"
         return n, f"one message per connected caller ({n})"
 
-    def dp_producer_burst(self, dpmgr: Instance, port_name: str) -> tuple[int, str]:
+    def dp_containers_into_writer(self, c) -> tuple[int, int, str]:
+        """(burst on this DpWriter input, containers that can reach the writer, basis) for connection ``c``."""
+        src = self.dep.instances.get(c.src)
+        if src is not None and src.component == "Svc.DpManager":
+            k, why = self.dp_producer_burst(src, "productSendIn", c.src_index)
+            return k, k, f"{src.short} forwards each container at once: {why}"
+        if src is not None and src.component == "Svc.BufferAccumulator":
+            k = sum(self.dp_producer_burst(m, "productSendIn")[0]
+                    for fc in self.dep.connections_into(src.name, "bufferSendInFill")
+                    if (m := self.dep.instances.get(fc.src)) is not None and m.component == "Svc.DpManager")
+            return 1, max(k, 1), f"{src.short} drains one buffer at a time ({max(k, 1)} containers queued behind it)"
+        return 1, 1, f"{c.src.split('.')[-1]} 1"
+
+    def dp_producer_burst(self, dpmgr: Instance, port_name: str, index: Optional[int] = None) -> tuple[int, str]:
         """A producer may send all of its data product containers back to back."""
         total, parts, seen = 0, [], set()
         for c in self.dep.connections_into(dpmgr.name, port_name):
+            if index is not None and c.dst_index is not None and c.dst_index != index:
+                continue
             if c.src in seen:
                 continue
             seen.add(c.src)

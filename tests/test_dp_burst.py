@@ -39,3 +39,40 @@ def test_queue_sized_for_container_count_is_ok():
 
 def test_few_containers_fit_default_queue():
     assert not _q001(analyze(_deployment(n_containers=3)))
+
+
+def _chain(n_containers: int, via_accumulator: bool, cat_queue: int = 10) -> Deployment:
+    d = _deployment(n_containers, acc_queue=50)
+    d.instances["writer"] = Instance(
+        "writer", "Svc.DpWriter", "active", "App", queue_size=50, msg_size=64,
+        async_ports=[AsyncPort("bufferSendIn", "general", "Fw.BufferSend", 1, "assert")])
+    d.instances["cat"] = Instance(
+        "cat", "Svc.DpCatalog", "active", "App", queue_size=cat_queue, msg_size=64,
+        async_ports=[AsyncPort("addToCat", "general", "Svc.DpWritten", 1, "assert")])
+    if via_accumulator:
+        d.connections.append(_conn("acc", "bufferSendOutDrain", "writer", "bufferSendIn", "Fw.BufferSend"))
+    else:
+        d.connections = [d.connections[0], _conn("dpMgr", "productSendOut", "writer", "bufferSendIn", "Fw.BufferSend")]
+    d.connections.append(_conn("writer", "dpWrittenOut", "cat", "addToCat", "Svc.DpWritten"))
+    return d
+
+
+def _bursts(result, name):
+    return {m["port"]: m["burst"] for m in result.queue_models[name]}
+
+
+def test_writer_fed_by_dp_manager_receives_every_container_at_once():
+    r = analyze(_chain(6, via_accumulator=False))
+    assert _bursts(r, "writer")["bufferSendIn"] == 6
+
+
+def test_accumulator_hands_the_writer_one_buffer_at_a_time():
+    r = analyze(_chain(11, via_accumulator=True))
+    assert _bursts(r, "writer")["bufferSendIn"] == 1
+
+
+def test_catalog_receives_one_dp_written_per_container():
+    r = analyze(_chain(11, via_accumulator=True))
+    assert _bursts(r, "cat")["addToCat"] == 11
+    assert "cat" in _q001(r)
+    assert "cat" not in _q001(analyze(_chain(11, via_accumulator=True, cat_queue=20)))
