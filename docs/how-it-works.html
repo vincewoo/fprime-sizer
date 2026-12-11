@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How sizes are estimated · fprime-sizer</title>
+<meta name="description" content="The burst, buffer-pool, ComQueue, table and rate-group models behind fprime-sizer.">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,400,500,700%7CRoboto+Mono:400,700&display=fallback">
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/site.js"></script>
+</head>
+<body>
+<header class="topbar">
+  <button class="btn menu-btn" id="menu-btn" aria-expanded="false" aria-controls="sidebar">☰ Menu</button>
+  <a class="brand" href="index.html">fprime-sizer <span>User Guide</span></a>
+  <div class="spacer"></div>
+  <a class="top-link" href="examples/ref-undersized-report.html">Live demo</a>
+  <a class="top-link" href="https://github.com/vincewoo/fprime-sizer">GitHub</a>
+  <button class="btn" id="theme-btn" title="Toggle light/dark">◐ Theme</button>
+</header>
+<div class="layout">
+<nav class="sidebar" id="sidebar" aria-label="Guide">
+<h4>Start</h4>
+<a href="index.html">Overview</a>
+<a href="getting-started.html">Getting started</a>
+<a href="examples.html">Example reports</a>
+<h4>Guide</h4>
+<a href="report.html">Reading the report</a>
+<a href="telemetry.html">Runtime telemetry</a>
+<a href="hints.html">Hints file</a>
+<a href="ci.html">Using it in CI</a>
+<h4>Reference</h4>
+<a href="how-it-works.html" aria-current="page">How sizes are estimated</a>
+<div class="toc"><a href="#message-queues">Message queues</a><a href="#buffer-pools">Buffer pools</a><a href="#comqueue">ComQueue</a><a href="#framework-tables">Framework tables</a><a href="#rate-groups">Rate groups</a><a href="#limitations">Limitations</a></div>
+<a href="rules.html">Rules</a>
+<a href="cli.html">Command line</a>
+</nav>
+<main>
+<h1>How sizes are estimated</h1>
+<p class="lead">The models behind the suggestions, and their limits. The <em>Assumptions</em> tab of each report
+repeats the settings used.</p>
+
+<h2 id="message-queues">Message queues</h2>
+<p>Each async input port contributes the number of messages that can arrive “at once”:</p>
+<ul>
+  <li>one per connected caller</li>
+  <li>one per pinger for <code>Svc.Ping</code> inputs (so <code>Health</code> gets one per pinged component)</li>
+  <li>one per command source for command responses</li>
+  <li>one for async commands</li>
+  <li>for ComQueue: the packets per TlmChan or TlmPacketizer run, or the event burst</li>
+</ul>
+<p><strong>needed</strong> = sum of the contributions; <strong>suggested</strong> = needed × margin, rounded to a
+convenient number. Message size is the largest serialized argument size + port index + header, so queue RAM ≈ depth ×
+message size.</p>
+<p>The severity also depends on what the port does when the queue is full. An undersized queue whose ports
+<code>assert</code> is an error when the shortfall is large; with <code>drop</code> or <code>hook</code> ports it is a warning.
+Use <code>[burst]</code> in the <a href="hints.html">hints file</a> to correct a contribution.</p>
+
+<h2 id="buffer-pools">Buffer pools</h2>
+<p>Allocation sizes come from a table of F´ components, using arguments read from phase code and deployment C++. For
+example: <code>TcpClient.configure(..., buffer_size)</code>, the framer's header + payload + trailer,
+FrameAccumulator, and GenericHub.</p>
+<p>BufferManager hands out the first bin with <code>size ≥ request</code>, so each client is mapped to the bin it will
+use. The number of buffers in flight is estimated from the queue depths along each client's buffer path (a buffer
+waiting in a queue is still checked out). With telemetry, <code>HiBuffs</code> replaces the estimate.</p>
+<p>Values the tool can't work out (a C++ expression it can't evaluate, an allocator it doesn't know) are reported as
+unknown and can be supplied with <code>[alloc]</code> hints. They never break the run.</p>
+
+<h2 id="comqueue">ComQueue</h2>
+<p>Each entry should hold one burst from its source × <code>burst_cycles</code> downlink cycles. Telemetry entries burst
+by the number of packets one TlmChan or TlmPacketizer run produces; event entries by <code>event_burst</code>. Each
+entry's memory is depth × the entry's packet size.</p>
+
+<h2 id="framework-tables">Framework tables</h2>
+<ul>
+  <li><code>CMD_DISPATCHER_DISPATCH_TABLE_SIZE</code> ≥ the number of opcodes</li>
+  <li><code>CMD_DISPATCHER_SEQUENCER_TABLE_SIZE</code> ≥ the number of command sources</li>
+  <li><code>TLMCHAN_HASH_BUCKETS</code> ≥ the number of channels, and <code>TLMCHAN_MAX_ENTRIES_PER_RUN</code> large enough not to defer channels</li>
+  <li><code>PRMDB_NUM_DB_ENTRIES</code> ≥ the number of parameters</li>
+  <li><code>FW_*_BUFFER_MAX_SIZE</code> ≥ the largest command, event, channel or parameter payload</li>
+</ul>
+<p>Values come from the project's config directory, falling back to F´'s <code>default/config</code>.</p>
+
+<h2 id="rate-groups">Rate groups</h2>
+<p>Rate groups should follow rate-monotonic priorities: a faster group gets a higher priority. Rates are derived from
+the driver's dividers and <code>base_rate_hz</code>. With telemetry, <code>RgMaxTime</code> is compared with the period
+and <code>RgCycleSlips</code> is checked for slips.</p>
+
+<h2 id="limitations">Limitations</h2>
+<ul>
+  <li>F´ v4.x only.</li>
+  <li>Phase code and deployment C++ are read by pattern matching, not compiled. Unusual constructs come out as unknown.</li>
+  <li>Burst sizes are heuristics. Real worst cases depend on timing that static analysis can't see; use telemetry and hints.</li>
+  <li>Generic components don't report queue high-water marks in standard telemetry, so their queue checks stay static.</li>
+</ul>
+<nav class="pager"><a class="prev" href="ci.html"><small>Previous</small>Using it in CI</a><a class="next" href="rules.html"><small>Next</small>Rules</a></nav>
+<p class="footer">fprime-sizer · <a href="https://github.com/vincewoo/fprime-sizer">source on GitHub</a> · Apache-2.0. F´ (F Prime) is NASA/JPL's open-source flight software framework; this project is not affiliated with it.</p>
+</main>
+</div>
+</body>
+</html>

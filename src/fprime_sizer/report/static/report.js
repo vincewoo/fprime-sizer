@@ -60,8 +60,11 @@
 
   // tabs
   let graphReady = false;
-  $$("#tabs button").forEach((b) => b.addEventListener("click", () => selectTab(b.dataset.tab)));
-  function selectTab(name) {
+  $$("#tabs button").forEach((b) => b.addEventListener("click", () => selectTab(b.dataset.tab, true)));
+  const TABS = $$("#tabs button").map((b) => b.dataset.tab);
+  function selectTab(name, updateHash) {
+    if (!TABS.includes(name)) return;
+    if (updateHash && history.replaceState) history.replaceState(null, "", "#" + name);
     $$("#tabs button").forEach((x) => x.setAttribute("aria-selected", x.dataset.tab === name ? "true" : "false"));
     $$(".tab").forEach((t) => t.classList.toggle("active", t.id === "tab-" + name));
     if (name === "graph") { if (!graphReady) { initGraph(); graphReady = true; } else cy.resize(); }
@@ -149,18 +152,18 @@
 
   const statusOrder = { low: 0, high: 1, unknown: 2, ok: 3 };
   const queues = D.items.filter((i) => i.category === "queue").sort((a, b) => statusOrder[a.status] - statusOrder[b.status] || a.target.localeCompare(b.target));
-  $("#queues").innerHTML = itemTable(queues, {
+  $("#queues-body").innerHTML = itemTable(queues, {
     first: "Instance", click: true, labelFn: (i) => i.target,
     extraHead: "<th>Kind</th><th class=\"num\">Msg size</th>",
     extraCell: (i) => `<td>${esc(i.extra.kind)}</td><td class="num">${fmtB(i.extra.msg_size)}</td>`,
   });
-  wireClicks($("#queues"));
+  wireClicks($("#queues-body"));
 
   // buffer pools
   (function buffers() {
     const pools = D.items.filter((i) => i.category === "buffer-pool");
-    if (!pools.length) { $("#buffers").innerHTML = `<div class="card"><p class="hint">No Svc.BufferManager instances in this deployment.</p></div>`; return; }
-    $("#buffers").innerHTML = pools.map((p) => {
+    if (!pools.length) { $("#buffers-body").innerHTML = `<div class="card"><p class="hint">No Svc.BufferManager instances in this deployment.</p></div>`; return; }
+    $("#buffers-body").innerHTML = pools.map((p) => {
       const bins = p.extra.bins || [];
       const reqs = Object.entries(p.extra.requests || {});
       const maxSize = Math.max(1, ...bins.map((b) => b.size || 0), ...reqs.map(([, r]) => r.size || 0));
@@ -182,13 +185,13 @@
         <h3>Clients (allocators)</h3><table class="t"><thead><tr><th>Instance</th><th class="num">Largest request</th><th class="num">Max in flight</th><th>Basis</th></tr></thead><tbody>${reqRows || '<tr><td colspan="4" class="hint">No allocators connected.</td></tr>'}</tbody></table>
         ${fs.length ? "<h3>Findings</h3>" + fs.map(findingHTML).join("") : ""}</div>`;
     }).join("");
-    wireClicks($("#buffers"));
+    wireClicks($("#buffers-body"));
   })();
 
   // ComQueue
   (function comq() {
     const items = D.items.filter((i) => i.category === "comqueue");
-    $("#comqueue").innerHTML = itemTable(items, {
+    $("#comqueue-body").innerHTML = itemTable(items, {
       first: "Entry", extraHead: "<th>Sources</th><th class=\"num\">Priority</th><th class=\"num\">Entry size</th>",
       extraCell: (i) => `<td class="mono">${esc((i.extra.sources || []).join(", ") || "–")}</td><td class="num">${fmt(i.extra.priority)}</td><td class="num">${fmtB(i.extra.entry_size)}</td>`,
     }) + D.comqueues.flatMap((c) => c.notes).map((n) => `<p class="hint">note: ${esc(n)}</p>`).join("");
@@ -196,24 +199,24 @@
 
   // Rate groups
   (function rgs() {
-    if (!D.rate_groups.length) { $("#rategroups").innerHTML = `<p class="hint">No rate groups found.</p>`; return; }
+    if (!D.rate_groups.length) { $("#rategroups-body").innerHTML = `<p class="hint">No rate groups found.</p>`; return; }
     const note = dep.base_rate_assumed ? `<p class="hint">Rates assume a 1 Hz driver tick (pass <code>--base-rate-hz</code> for real rates); dividers come from the deployment's <code>DividerSet</code>.</p>` : "";
-    $("#rategroups").innerHTML = note + `<table class="t"><thead><tr><th>Rate group</th><th>Driver</th><th class="num">Divider</th><th class="num">Rate</th><th class="num">Priority</th><th>Members (in call order)</th><th>Findings</th></tr></thead><tbody>` +
+    $("#rategroups-body").innerHTML = note + `<table class="t"><thead><tr><th>Rate group</th><th>Driver</th><th class="num">Divider</th><th class="num">Rate</th><th class="num">Priority</th><th>Members (in call order)</th><th>Findings</th></tr></thead><tbody>` +
       D.rate_groups.map((r) => `<tr class="clickable" data-inst="${esc(r.instance)}"><td class="mono">${esc(r.instance)}</td><td class="mono">${esc(r.driver ? short(r.driver) + (r.driver_index != null ? `[${r.driver_index}]` : "") : "–")}</td>
         <td class="num">${fmt(r.divider)}</td><td class="num">${r.rate_hz ? r.rate_hz.toPrecision(3) + " Hz" : "–"}</td><td class="num">${fmt(r.priority)}</td>
         <td class="mono small">${r.members.map(([i, p], k) => `${k}: ${esc(i)}.${esc(p)}${instByName[i] && instByName[i].kind !== "passive" ? " (async)" : ""}`).join("<br>")}</td>
         <td>${findingsFor(r.instance).map((f) => sevBadge(f.severity) + " " + esc(f.title)).join("<br>") || "–"}</td></tr>`).join("") + "</tbody></table>";
-    wireClicks($("#rategroups"));
+    wireClicks($("#rategroups-body"));
   })();
 
   // Tables / config
-  $("#tables").innerHTML = itemTable(D.items.filter((i) => i.category === "table"), { first: "Setting" });
+  $("#tables-body").innerHTML = itemTable(D.items.filter((i) => i.category === "table"), { first: "Setting" });
   $("#config").innerHTML = `<table class="t"><thead><tr><th>Name</th><th class="num">Value</th><th>Source</th></tr></thead><tbody>` +
     Object.entries(D.constants).map(([k, v]) => `<tr><td class="mono">${esc(k)}</td><td class="num">${fmt(v)}</td><td class="small">FPP constant</td></tr>`).join("") +
     Object.entries(D.config).map(([k, v]) => `<tr><td class="mono">${esc(k)}</td><td class="num">${fmt(v)}</td><td class="small mono">${esc(D.config_sources[k] || "")}</td></tr>`).join("") + "</tbody></table>";
 
   // About / assumptions
-  $("#about").innerHTML = `<h2>How the estimates are made</h2>
+  $("#about-body").innerHTML = `<h2>How the estimates are made</h2>
     <p>Every number is a model with its basis printed beside it. Treat suggestions as starting points, and confirm them with telemetry from a representative run (<code>--telemetry logs/</code>).</p>
     <ul>
     <li><b>Queues</b>: needed depth = messages that can arrive at once, summed over the async inputs: 1 per scheduler/caller connection, 1 per health pinger, one response per command source, 1 per internal port or async command. ComQueue inputs count telemetry packets per TlmChan run and an event burst of ${D.options.event_burst}. Override any port with <code>[burst]</code> in a hints file.</li>
@@ -402,6 +405,8 @@
     $("#panel").innerHTML = h;
   }
 
-  // open graph straight away if hash says so
-  if (location.hash === "#graph") selectTab("graph");
+  // deep links: report.html#queues, #graph, #buffers, ... open that tab
+  const fromHash = () => selectTab(location.hash.slice(1));
+  window.addEventListener("hashchange", fromHash);
+  fromHash();
 })();

@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reading the report · fprime-sizer</title>
+<meta name="description" content="A tab-by-tab tour of the fprime-sizer HTML report.">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,400,500,700%7CRoboto+Mono:400,700&display=fallback">
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/site.js"></script>
+</head>
+<body>
+<header class="topbar">
+  <button class="btn menu-btn" id="menu-btn" aria-expanded="false" aria-controls="sidebar">☰ Menu</button>
+  <a class="brand" href="index.html">fprime-sizer <span>User Guide</span></a>
+  <div class="spacer"></div>
+  <a class="top-link" href="examples/ref-undersized-report.html">Live demo</a>
+  <a class="top-link" href="https://github.com/vincewoo/fprime-sizer">GitHub</a>
+  <button class="btn" id="theme-btn" title="Toggle light/dark">◐ Theme</button>
+</header>
+<div class="layout">
+<nav class="sidebar" id="sidebar" aria-label="Guide">
+<h4>Start</h4>
+<a href="index.html">Overview</a>
+<a href="getting-started.html">Getting started</a>
+<a href="examples.html">Example reports</a>
+<h4>Guide</h4>
+<a href="report.html" aria-current="page">Reading the report</a>
+<div class="toc"><a href="#overview">Overview</a><a href="#topology">Topology</a><a href="#queues">Queues</a><a href="#buffer-pools">Buffer pools</a><a href="#comqueue">ComQueue</a><a href="#rate-groups">Rate groups</a><a href="#config-tables">Config &amp; tables</a><a href="#assumptions">Assumptions</a></div>
+<a href="telemetry.html">Runtime telemetry</a>
+<a href="hints.html">Hints file</a>
+<a href="ci.html">Using it in CI</a>
+<h4>Reference</h4>
+<a href="how-it-works.html">How sizes are estimated</a>
+<a href="rules.html">Rules</a>
+<a href="cli.html">Command line</a>
+</nav>
+<main>
+<h1>Reading the report</h1>
+<p class="lead">A tour of the HTML report, tab by tab. Screenshots are from the <a href="examples/ref-undersized-report.html">demo report</a>;
+each section links to the same tab there.</p>
+<p>The header shows the topology, counts of instances, connections and FPP files, the margin, and whether telemetry
+was used. The chips on the right count findings by severity. <strong>◐ Theme</strong> switches between light and dark.</p>
+<div class="note"><p>Every tab has its own address. Add <code>#overview</code>, <code>#graph</code>, <code>#queues</code>,
+<code>#buffers</code>, <code>#comqueue</code>, <code>#rategroups</code>, <code>#tables</code> or <code>#about</code>
+to the report's URL to open that tab, for example in a review comment.</p></div>
+
+<h2 id="overview">Overview</h2>
+<figure><img src="assets/img/overview.webp" width="1280" height="800" loading="lazy" alt="Overview tab with tiles, the memory chart and findings.">
+<figcaption><a class="open-demo" href="examples/ref-undersized-report.html#overview">Open in the demo →</a></figcaption></figure>
+<ul>
+  <li><strong>Tiles</strong>: estimated RAM of the sized resources, savings available from oversized items, the number of
+  undersized items, and the number of queues, pools and ComQueue entries.</li>
+  <li><strong>Memory used by sized resources</strong>: one stacked bar per subtopology, split into queues, stacks,
+  buffer pools, ComQueue, the telemetry store and frame buffers. Hover a segment for its value; <em>Table view</em> lists every entry.</li>
+  <li><strong>Findings</strong>: every finding, filterable by severity and category. Each shows the rule ID, the current
+  and suggested value (for example <code>768 → 1,024 B</code>), the explanation, and the basis for the estimate.</li>
+</ul>
+
+<h2 id="topology">Topology</h2>
+<figure><img src="assets/img/graph.webp" width="1280" height="800" loading="lazy" alt="Topology graph with CdhCore.health selected and its sizing in the side panel.">
+<figcaption>CdhCore.health selected: its queue is 8 deep, the burst model needs 14. <a class="open-demo" href="examples/ref-undersized-report.html#graph">Open in the demo →</a></figcaption></figure>
+<p>The deployment as a graph, grouped by subtopology. Node colors show the component kind (active, queued,
+passive, buffer pool); nodes with findings get a red or yellow outline and show their queue depth and suggestion
+(<code>Q 8 → 20</code>). Solid blue edges are async calls, gray edges are sync calls, and dashed orange edges are buffer flows.</p>
+<ul>
+  <li><strong>Click an instance</strong> to highlight its neighbours and open its sizing in the side panel: queue size and
+  message size, the queue burst model (which async inputs contribute how many messages, and what happens when the
+  queue is full), findings, pool bins, ComQueue entries and every connection.</li>
+  <li><strong>Find instance…</strong> fades everything that doesn't match; a single match is selected.</li>
+  <li><strong>Framework wiring</strong> adds the command, event, telemetry, time, health and parameter connections, which
+  are hidden by default because they connect to nearly everything.</li>
+  <li><strong>Passive components</strong> and <strong>Unconnected instances</strong> toggle those nodes.
+  <strong>Fit</strong> and <strong>Re-layout</strong> reset the view.</li>
+</ul>
+<p>Clicking a row in the Queues, Buffer pools, ComQueue or Rate groups tables jumps to that instance in the graph.</p>
+
+<h2 id="queues">Queues</h2>
+<figure><img src="assets/img/queues.webp" width="1280" height="800" loading="lazy" alt="Queues table with needed versus current bars.">
+<figcaption><a class="open-demo" href="examples/ref-undersized-report.html#queues">Open in the demo →</a></figcaption></figure>
+<p>One row per active or queued component. <strong>Needed</strong> is the number of messages that can arrive in one
+burst, <strong>Suggested</strong> is needed × margin rounded to a convenient number, and the bar compares needed
+(fill) with the current depth (tick). <strong>Memory</strong> is depth × message size, now and at the suggested depth.
+The <strong>Basis</strong> column shows how the burst adds up, for example <code>PingReturn=13 + (async commands)=1</code>.
+See <a href="how-it-works.html#message-queues">How sizes are estimated</a>.</p>
+
+<h2 id="buffer-pools">Buffer pools</h2>
+<figure><img src="assets/img/buffers.webp" width="1280" height="800" loading="lazy" alt="Buffer pool card with bins, clients and findings.">
+<figcaption><a class="open-demo" href="examples/ref-undersized-report.html#buffers">Open in the demo →</a></figcaption></figure>
+<p>One card per <code>Svc.BufferManager</code>:</p>
+<ul>
+  <li><strong>Bins</strong>: size, count and memory of each bin, which FPP constants configure it, and which clients it
+  serves. The bar is the bin size; ticks mark the largest request of each client.</li>
+  <li><strong>Clients (allocators)</strong>: each instance that allocates from the pool, its largest request, how many
+  buffers it can hold in flight, and how both were worked out.</li>
+  <li><strong>Needed / Suggested</strong>: total buffers, from the in-flight estimate or the telemetry high-water mark.</li>
+</ul>
+
+<h2 id="comqueue">ComQueue</h2>
+<figure><img src="assets/img/comqueue.webp" width="1280" height="800" loading="lazy" alt="ComQueue entries table.">
+<figcaption><a class="open-demo" href="examples/ref-undersized-report.html#comqueue">Open in the demo →</a></figcaption></figure>
+<p>One row per ComQueue entry (each connected <code>comPacketQueueIn</code> or <code>bufferQueueIn</code> port). The
+needed depth is the packets one source sends per burst × <code>burst_cycles</code>, or the telemetry high-water mark
+when there is one.</p>
+
+<h2 id="rate-groups">Rate groups</h2>
+<figure><img src="assets/img/rategroups.webp" width="1280" height="800" loading="lazy" alt="Rate groups table.">
+<figcaption><a class="open-demo" href="examples/ref-undersized-report.html#rategroups">Open in the demo →</a></figcaption></figure>
+<p>Each rate group with its driver output, divider, rate, priority, members in call order (async members are marked),
+and findings. Rates are only exact when you pass <code>--base-rate-hz</code>; otherwise a 1 Hz tick is assumed and
+timing checks are skipped.</p>
+
+<h2 id="config-tables">Config &amp; tables</h2>
+<figure><img src="assets/img/tables.webp" width="1280" height="800" loading="lazy" alt="Framework tables and configuration values.">
+<figcaption><a class="open-demo" href="examples/ref-undersized-report.html#tables">Open in the demo →</a></figcaption></figure>
+<p><strong>Framework tables and buffer limits</strong> compares each framework table with what the deployment needs:
+dispatch table entries against opcodes, sequencer slots against command sources, TlmChan buckets against channels,
+PrmDb entries against parameters, and each <code>FW_*_BUFFER_MAX_SIZE</code> against the largest payload.
+<strong>Configuration values</strong> lists every constant the analysis read and the file it came from.</p>
+
+<h2 id="assumptions">Assumptions</h2>
+<figure><img src="assets/img/about.webp" width="1280" height="800" loading="lazy" alt="Assumptions tab.">
+<figcaption><a class="open-demo" href="examples/ref-undersized-report.html#about">Open in the demo →</a></figcaption></figure>
+<p>How this report's estimates were made, with the margin, event burst and backlog cycles it used; the telemetry files
+it read; notes from loading the project (such as skipped files or an auto-detected config directory); and the paths of
+the deployment and the F´ checkout. Check this tab before trusting a number.</p>
+<nav class="pager"><a class="prev" href="examples.html"><small>Previous</small>Example reports</a><a class="next" href="telemetry.html"><small>Next</small>Runtime telemetry</a></nav>
+<p class="footer">fprime-sizer · <a href="https://github.com/vincewoo/fprime-sizer">source on GitHub</a> · Apache-2.0. F´ (F Prime) is NASA/JPL's open-source flight software framework; this project is not affiliated with it.</p>
+</main>
+</div>
+</body>
+</html>

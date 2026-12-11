@@ -1,0 +1,70 @@
+name: Publish docs
+
+# Builds the user guide (docs/) and regenerates the example reports with the current
+# fprime-sizer source, then deploys both to GitHub Pages.
+# One-time setup: Settings → Pages → Build and deployment → Source: "GitHub Actions".
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "docs/**"
+      - "examples/**"
+      - "src/**"
+      - "pyproject.toml"
+      - "scripts/build-site.sh"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  # F´ commit the example reports are generated from. examples/make_examples.py patches
+  # specific lines in it, so update this deliberately and check the script still applies.
+  FPRIME_REPO: https://github.com/nasa/fprime
+  FPRIME_REF: 8ab75ff65185b3c33cb9878d315f0f15d18d03cc
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install fprime-sizer
+        run: pip install .
+
+      - name: Fetch F´
+        run: |
+          git init -q fprime
+          git -C fprime fetch -q --depth 1 "$FPRIME_REPO" "$FPRIME_REF"
+          git -C fprime checkout -q FETCH_HEAD
+
+      - name: Build site
+        run: scripts/build-site.sh fprime
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

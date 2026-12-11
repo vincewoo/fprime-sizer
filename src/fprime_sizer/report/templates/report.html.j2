@@ -59,15 +59,15 @@
   </section>
   <section id="tab-queues" class="tab"><div class="card"><h2>Component message queues</h2>
     <p class="hint">Needed = messages that can arrive in one burst (sum over async inputs). Suggested = needed × margin, rounded. Memory = depth × (largest message + overhead).</p>
-    <div id="queues"></div></div></section>
-  <section id="tab-buffers" class="tab"><div id="buffers"></div></section>
+    <div id="queues-body"></div></div></section>
+  <section id="tab-buffers" class="tab"><div id="buffers-body"></div></section>
   <section id="tab-comqueue" class="tab"><div class="card"><h2>ComQueue priority queues</h2>
     <p class="hint">Each entry buffers packets from one source until the link is ready. Needed = packets per source burst × backlog cycles (or the telemetry high-water mark).</p>
-    <div id="comqueue"></div></div></section>
-  <section id="tab-rategroups" class="tab"><div class="card"><h2>Rate groups</h2><div id="rategroups"></div></div></section>
-  <section id="tab-tables" class="tab"><div class="card"><h2>Framework tables and buffer limits</h2><div id="tables"></div></div>
+    <div id="comqueue-body"></div></div></section>
+  <section id="tab-rategroups" class="tab"><div class="card"><h2>Rate groups</h2><div id="rategroups-body"></div></div></section>
+  <section id="tab-tables" class="tab"><div class="card"><h2>Framework tables and buffer limits</h2><div id="tables-body"></div></div>
     <div class="card"><h2>Configuration values</h2><div id="config"></div></div></section>
-  <section id="tab-about" class="tab"><div class="card" id="about"></div></section>
+  <section id="tab-about" class="tab"><div class="card" id="about-body"></div></section>
 </main>
 <div id="tooltip" role="tooltip"></div>
 <script type="application/json" id="report-data">{{ data_json | safe }}</script>

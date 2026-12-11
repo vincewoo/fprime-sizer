@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hints file · fprime-sizer</title>
+<meta name="description" content="Refine the sizing model and accept findings with a TOML hints file.">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,400,500,700%7CRoboto+Mono:400,700&display=fallback">
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/site.js"></script>
+</head>
+<body>
+<header class="topbar">
+  <button class="btn menu-btn" id="menu-btn" aria-expanded="false" aria-controls="sidebar">☰ Menu</button>
+  <a class="brand" href="index.html">fprime-sizer <span>User Guide</span></a>
+  <div class="spacer"></div>
+  <a class="top-link" href="examples/ref-undersized-report.html">Live demo</a>
+  <a class="top-link" href="https://github.com/vincewoo/fprime-sizer">GitHub</a>
+  <button class="btn" id="theme-btn" title="Toggle light/dark">◐ Theme</button>
+</header>
+<div class="layout">
+<nav class="sidebar" id="sidebar" aria-label="Guide">
+<h4>Start</h4>
+<a href="index.html">Overview</a>
+<a href="getting-started.html">Getting started</a>
+<a href="examples.html">Example reports</a>
+<h4>Guide</h4>
+<a href="report.html">Reading the report</a>
+<a href="telemetry.html">Runtime telemetry</a>
+<a href="hints.html" aria-current="page">Hints file</a>
+<div class="toc"><a href="#example">Example</a><a href="#top-level-settings">Top-level settings</a><a href="#burst-async-input-bursts">[burst]: async input bursts</a><a href="#alloc-allocation-sizes">[alloc]: allocation sizes</a><a href="#ignore-accepted-findings">[ignore]: accepted findings</a></div>
+<a href="ci.html">Using it in CI</a>
+<h4>Reference</h4>
+<a href="how-it-works.html">How sizes are estimated</a>
+<a href="rules.html">Rules</a>
+<a href="cli.html">Command line</a>
+</nav>
+<main>
+<h1>Hints file</h1>
+<p class="lead">A TOML file that tells the sizing model what static analysis can't know, and silences findings
+you've decided to accept.</p>
+<pre><code>fprime-sizer analyze MyDeployment --hints sizer-hints.toml</code></pre>
+
+<h2 id="example">Example</h2>
+<pre><code>margin = 1.25                    # safety factor applied to every estimate
+base_rate_hz = 10                # rate of the rate group driver's input tick
+lower_priority_is_higher = true  # VxWorks-style priorities (auto-detected from the settings.ini toolchain)
+event_burst = 20                 # events emitted back-to-back
+burst_cycles = 2                 # downlink cycles a ComQueue entry should absorb
+
+[burst]                          # messages arriving at once on an async input port
+"CdhCore.cmdDisp.seqCmdBuff" = 2
+
+[alloc]                          # largest buffer (bytes) an allocator requests
+"DataProducts.dpMgr" = 8192
+
+[ignore]
+rules = ["Q002"]
+targets = ["Ref.SG1"]</code></pre>
+
+<h2 id="top-level-settings">Top-level settings</h2>
+<div class="table-wrap"><table>
+<tr><th>Key</th><th>Default</th><th>Meaning</th></tr>
+<tr><td><code>margin</code></td><td>1.25</td><td>Safety factor applied to every estimate. <code>--margin</code> overrides it.</td></tr>
+<tr><td><code>base_rate_hz</code></td><td>1 (assumed)</td><td>Rate of the rate group driver's input tick. Needed for timing checks. <code>--base-rate-hz</code> overrides it.</td></tr>
+<tr><td><code>lower_priority_is_higher</code></td><td>from toolchain</td><td>Set for operating systems where a lower number means a higher priority, such as VxWorks. Used by the rate-monotonic check.</td></tr>
+<tr><td><code>event_burst</code></td><td>10</td><td>Events emitted back-to-back in a burst. Sizes the ComQueue events entry.</td></tr>
+<tr><td><code>burst_cycles</code></td><td>2</td><td>Downlink cycles of backlog a ComQueue entry should absorb.</td></tr>
+</table></div>
+
+<h2 id="burst-async-input-bursts"><code>[burst]</code>: async input bursts</h2>
+<p>The number of messages that can arrive at once on one async input port, keyed <code>"Instance.port"</code>. Use it
+when you know a port receives more (or fewer) messages at once than the default model assumes, for example a port
+fed by a sequencer that sends several commands back-to-back.</p>
+
+<h2 id="alloc-allocation-sizes"><code>[alloc]</code>: allocation sizes</h2>
+<p>The largest buffer, in bytes, an instance requests from a BufferManager. fprime-sizer knows the allocation size of
+the standard F´ components and reads arguments from phase code and deployment C++. For your own components, or when a
+value comes out as unknown (<code>B005</code>), give it here.</p>
+
+<h2 id="ignore-accepted-findings"><code>[ignore]</code>: accepted findings</h2>
+<p><code>rules</code> drops all findings of the listed rule IDs; <code>targets</code> drops all findings about the
+listed instances or config keys. Keep this list short and reviewed: an ignored finding is not shown anywhere, including
+the HTML report.</p>
+<nav class="pager"><a class="prev" href="telemetry.html"><small>Previous</small>Runtime telemetry</a><a class="next" href="ci.html"><small>Next</small>Using it in CI</a></nav>
+<p class="footer">fprime-sizer · <a href="https://github.com/vincewoo/fprime-sizer">source on GitHub</a> · Apache-2.0. F´ (F Prime) is NASA/JPL's open-source flight software framework; this project is not affiliated with it.</p>
+</main>
+</div>
+</body>
+</html>
