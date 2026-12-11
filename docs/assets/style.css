@@ -150,7 +150,7 @@ a.card:hover { color: var(--text); border-color: transparent; box-shadow: 0 .2re
 .button:hover { color: #fff; background: var(--link-hover); border-color: var(--link-hover); }
 .button.secondary { background: transparent; color: var(--link); border-color: currentColor; }
 .button.secondary:hover { color: var(--link-hover); background: transparent; }
-.hero img { width: 100%; border-radius: 3px; border: 1px solid var(--border); box-shadow: 0 .3rem 1.2rem rgba(0,0,0,.12); }
+.hero img { display: block; width: 100%; height: auto; border-radius: 3px; border: 1px solid var(--border); box-shadow: 0 .3rem 1.2rem rgba(0,0,0,.12); }
 .features { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin: 18px 0; }
 .feature { background: var(--surface); border: 1px solid var(--border); border-radius: 3px; padding: 14px 16px; }
 .feature h3 { margin: 0 0 4px; font-size: 16px; font-weight: 700; }
