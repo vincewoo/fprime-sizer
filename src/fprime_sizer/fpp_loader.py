@@ -379,7 +379,7 @@ def load(layout: ProjectLayout, topology: Optional[str] = None, excludes: Iterab
                         if v is not None:
                             resolved[arg] = v
             inst.settings["resolved_args"] = resolved
-    for struct in ("Svc.FprimeProtocol.FrameHeader", "Svc.FprimeProtocol.FrameTrailer"):
+    for struct in ("Svc.FprimeProtocol.FrameHeader", "Svc.FprimeProtocol.FrameTrailer", "FwSizeStoreType"):
         size = ld.alias_size(struct, -1)
         if size >= 0:
             dep.constants[struct + ".SIZE"] = size

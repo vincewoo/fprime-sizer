@@ -121,3 +121,43 @@ def test_allocator_with_several_pools_attributes_each_output_to_its_pool():
     got = _q005(_pool_fed(pool_count=20, queue=25, two_pools=True))
     assert set(got) == {"sink"}  # consumer gets 20 (fits 25); sink gets the other pool's 100
     assert "other (100)" in got["sink"].message
+
+
+def _link(queue, full="assert", read=256, async_hop=False):
+    d = Deployment(name="T", topology="T", deployment_dir="", fprime_root=None)
+    d.constants["FwSizeStoreType.SIZE"] = 4
+    uart = Instance("uart", "VxWorksDrv.VxWorksUartDriver", "passive", "App")
+    uart.settings["calls"] = {"open": [['"/tyCo/0"', "B", "F", "P", str(read)]]}
+    deframer = Instance("deframer", "Svc.FprimeDeframer", "passive", "App")
+    deframer.settings["buffer_forwards"] = {"dataIn": ["dataOut", "dataReturnOut"]}
+    d.instances.update({
+        "uart": uart, "acc": Instance("acc", "Svc.FrameAccumulator", "passive", "App"), "deframer": deframer,
+        "hub": Instance("hub", "Svc.GenericHub", "passive", "App"),
+        "consumer": Instance("consumer", "App.Consumer", "active", "App", queue_size=queue,
+                             async_ports=[AsyncPort("msgIn", "general", "App.Msg", 1, full, None, 4)]),
+    })
+
+    def conn(src, sp, dst, dp, kind, qf=None, si=None):
+        return Connection(src, sp, si, dst, dp, None, "Fw.BufferSend", kind, qf, "", False, True)
+
+    d.connections = [conn("uart", "recv", "acc", "dataIn", "guarded"),
+                     conn("acc", "dataOut", "deframer", "dataIn", "async" if async_hop else "guarded", "assert"),
+                     conn("deframer", "dataOut", "hub", "fromBufferDriver", "sync"),
+                     conn("hub", "serialOut", "consumer", "msgIn", "async", full, si=0)]
+    return d
+
+
+def _q006(d):
+    return {f.target: f for f in analyze(d).findings if f.rule == "Q006"}
+
+
+def test_one_link_read_can_overflow_a_small_hub_consumer():
+    # frame = 12 F´ framing + 12 hub header + 4 B of arguments = 28 B; a 256 B read holds 10 of them
+    got = _q006(_link(queue=5))
+    assert got["consumer"].current == 5 and "10 of them" in got["consumer"].message
+
+
+def test_link_fanout_needs_a_deep_enough_queue_an_assert_port_and_a_synchronous_path():
+    assert not _q006(_link(queue=10))
+    assert not _q006(_link(queue=5, full="drop"))
+    assert not _q006(_link(queue=5, async_hop=True))

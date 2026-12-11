@@ -117,6 +117,7 @@ Unknown values (unresolvable C++ expressions, allocators the tool doesn't know) 
 | Q003 | info | Active/queued instance with no connected async inputs |
 | Q004 | error | ComQueue's own message queue dropped messages (telemetry) |
 | Q005 | warning | An `assert` queue that more buffers can reach than it holds: if the consumer falls behind, the queue overflows before the buffer pool runs out |
+| Q006 | warning | An `assert` queue fed by a `GenericHub` can receive more messages from one link read than it holds (a `FrameAccumulator` releases every complete frame of a read at once) |
 | B000 | info | Pool configuration notes (unresolved phase code etc.) |
 | B001 | error | No bin large enough for a client's request |
 | B002 | warning | Bins not sorted by size (smaller requests take large buffers) |

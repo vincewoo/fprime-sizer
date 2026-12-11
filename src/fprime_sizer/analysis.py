@@ -99,6 +99,7 @@ class _Analyzer:
         self.stacks()
         self.buffer_pools()
         self.pool_fed_queues()
+        self.link_fanout()
         self.comqueues()
         self.tables()
         self.rate_groups()
@@ -359,6 +360,70 @@ class _Analyzer:
                                 held += e.depth
                                 path.append(f"{node.short} buffer queue {e.depth}")
         return held, path
+
+    def _receive_chain(self, hub: str) -> Optional[tuple[str, int, bool, list[str]]]:
+        """Walk back from a hub's fromBufferDriver to the driver that reads the link.
+
+        Returns (driver, bytes per read, F´ framing on the path, components) when the whole path is synchronous
+        and passes through a FrameAccumulator, which releases every complete frame of a read in one call.
+        """
+        frontier = list(self.dep.connections_into(hub, "fromBufferDriver"))
+        accumulator, fprime, path, seen = False, False, [], set()
+        while frontier:
+            c = frontier.pop(0)
+            src = self.dep.instances.get(c.src)
+            if c.dst_kind not in ("sync", "guarded") or src is None or c.src in seen:
+                return None
+            seen.add(c.src)
+            path.append(src.short)
+            fprime = fprime or src.component == "Svc.FprimeDeframer"
+            if src.component == "Svc.FrameAccumulator":
+                accumulator, inputs = True, ["dataIn"]
+            else:
+                inputs = [p for p, fw in src.settings.get("buffer_forwards", {}).items() if c.src_port in fw]
+            upstream = [u for p in inputs for u in self.dep.connections_into(src.name, p)]
+            if not upstream:
+                read = self.allocation_request(src.name)[0] if accumulator else None
+                return (src.name, read, fprime, path) if read else None
+            frontier = upstream[:1]
+        return None
+
+    def link_fanout(self) -> None:
+        """Q006: one link read can release more hub messages than an assert-on-full queue holds."""
+        size_store = self.dep.constants.get("FwSizeStoreType.SIZE", 4)
+        for hub in self.dep.by_component("Svc.GenericHub"):
+            chain = self._receive_chain(hub.name)
+            if chain is None:
+                continue
+            driver, read, fprime, path = chain
+            framing = (self.dep.constants.get("Svc.FprimeProtocol.FrameHeader.SIZE", 8)
+                       + self.dep.constants.get("Svc.FprimeProtocol.FrameTrailer.SIZE", 4)) if fprime else 0
+            overhead = framing + 4 + 4 + size_store  # hub type, port, data size
+            frames: dict[str, list[tuple[str, int]]] = defaultdict(list)
+            for c in self.dep.connections_from(hub.name, "serialOut"):
+                node = self.dep.instances.get(c.dst)
+                if node is None or c.dst_kind != "async" or c.queue_full != "assert" or not node.queue_size:
+                    continue
+                ap = next((p for p in node.async_ports if p.name == c.dst_port), None)
+                if ap is not None and ap.msg_size is not None:
+                    frames[c.dst].append((c.dst_port, overhead + ap.msg_size))
+            for name, ports in sorted(frames.items()):
+                node = self.dep.instances[name]
+                smallest = min(f for _, f in ports)
+                n = (read + smallest - 1) // smallest  # a partial frame left from the previous read completes too
+                if n <= node.queue_size:
+                    continue
+                via = ", ".join(sorted({p for p, _ in ports}))
+                self.find("Q006", "warning", "queue", name, "One link read can release more messages than the queue holds",
+                          f"{driver} reads up to {read} B at a time and {hub.short} turns every complete frame into a "
+                          f"call on {name} ({via}, assert when full). Frames for it are at least {smallest} B, so one "
+                          f"read can carry {n} of them, but its queue holds {node.queue_size}.",
+                          current=node.queue_size, suggested=nice(n * self.opts.margin), unit="msgs",
+                          rationale=f"Reachable only when that many of these messages are backlogged on the link, e.g. the "
+                                    f"sender's queue flushing after an outage or the reading thread being starved; check it "
+                                    f"against how often the sender produces them. Frame = {framing} framing + "
+                                    f"{4 + 4 + size_store} hub header + port arguments; path: {' <- '.join(path)}. "
+                                    f"Deepen the queue or make {via} drop when full.")
 
     def pool_fed_queues(self) -> None:
         """Q005: an assert-on-full queue that a pool's buffers can reach in larger numbers than the queue holds.
