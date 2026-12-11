@@ -1,0 +1,166 @@
+"""Best-effort evaluation of the C++ found in FPP phase code and topology .cpp files.
+
+Sizes are often written as ``ComCcsdsConfig::BuffMgr::commsBuffSize`` or
+``Ports_ComPacketQueue::NUM_CONSTANTS + Ports_ComBufferQueue::FILE``. We map
+``::`` to ``.``, resolve identifiers through a caller-supplied resolver (FPP
+constants, enum constants, config header values) and evaluate the remaining
+integer arithmetic safely.
+"""
+
+from __future__ import annotations
+
+import ast
+import operator
+import re
+from typing import Callable, Optional
+
+Resolver = Callable[[str], Optional[int]]
+
+_IDENT = re.compile(r"(?<![\w.])((?:::)?[A-Za-z_]\w*(?:\s*(?:::|\.)\s*[A-Za-z_]\w*)*)")
+_INT = re.compile(r"\b(0[xX][0-9a-fA-F]+|\d+)([uUlL]*)\b")
+_CAST = re.compile(r"static_cast\s*<[^>]*>")
+_CSTYLE_CAST = re.compile(r"\(\s*(?:const\s+)?(?:U8|U16|U32|U64|I8|I16|I32|I64|FwSizeType|FwIndexType|size_t|unsigned|int|NATIVE_UINT_TYPE|NATIVE_INT_TYPE)\s*\)")
+
+_BINOPS = {
+    ast.Add: operator.add,
+    ast.Sub: operator.sub,
+    ast.Mult: operator.mul,
+    ast.FloorDiv: operator.floordiv,
+    ast.Div: operator.floordiv,
+    ast.Mod: operator.mod,
+    ast.LShift: operator.lshift,
+    ast.RShift: operator.rshift,
+    ast.BitOr: operator.or_,
+    ast.BitAnd: operator.and_,
+}
+
+
+def _safe_eval(node: ast.AST) -> int:
+    if isinstance(node, ast.Expression):
+        return _safe_eval(node.body)
+    if isinstance(node, ast.Constant) and isinstance(node.value, int):
+        return node.value
+    if isinstance(node, ast.BinOp) and type(node.op) in _BINOPS:
+        return _BINOPS[type(node.op)](_safe_eval(node.left), _safe_eval(node.right))
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
+        v = _safe_eval(node.operand)
+        return -v if isinstance(node.op, ast.USub) else v
+    raise ValueError("unsupported expression")
+
+
+def evaluate(expr: str, resolve: Resolver) -> Optional[int]:
+    """Evaluate a C++ integer expression; return None if anything is unresolved."""
+    if expr is None:
+        return None
+    text = expr.strip().rstrip(";")
+    if not text:
+        return None
+    text = _CAST.sub("", text)
+    text = _CSTYLE_CAST.sub("", text)
+    # Integer literals: strip suffixes, normalise hex
+    text = _INT.sub(lambda m: str(int(m.group(1), 0)), text)
+
+    unresolved: list[str] = []
+
+    def sub_ident(m: re.Match) -> str:
+        name = re.sub(r"\s+", "", m.group(1)).replace("::", ".").lstrip(".")
+        if name in ("true", "false"):
+            return "1" if name == "true" else "0"
+        v = resolve(name)
+        if v is None:
+            unresolved.append(name)
+            return "0"
+        return f"({int(v)})"
+
+    text = _IDENT.sub(sub_ident, text)
+    if unresolved:
+        return None
+    text = text.replace("/", "//").replace("////", "//").strip()
+    try:
+        return int(_safe_eval(ast.parse(text, mode="eval")))
+    except Exception:
+        return None
+
+
+def split_args(arg_text: str) -> list[str]:
+    """Split a C++ argument list on top-level commas."""
+    args, depth, cur = [], 0, []
+    for ch in arg_text:
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        if ch == "," and depth == 0:
+            args.append("".join(cur).strip())
+            cur = []
+        else:
+            cur.append(ch)
+    if "".join(cur).strip():
+        args.append("".join(cur).strip())
+    return args
+
+
+def find_calls(code: str, receiver: str, method: str) -> list[list[str]]:
+    """Find ``receiver.method(args)`` (or ``receiver->method``) calls; return arg lists.
+
+    ``receiver`` may be qualified (``ComCcsds::frameAccumulator``); the
+    unqualified form also matches.
+    """
+    names = {receiver, receiver.split("::")[-1], receiver.split(".")[-1]}
+    out = []
+    for name in names:
+        pat = re.compile(r"(?<![\w:.])(?:\w+::)*" + re.escape(name) + r"\s*(?:\.|->)\s*" + re.escape(method) + r"\s*\(")
+        for m in pat.finditer(code):
+            depth, i = 1, m.end()
+            while i < len(code) and depth:
+                if code[i] == "(":
+                    depth += 1
+                elif code[i] == ")":
+                    depth -= 1
+                i += 1
+            args = split_args(code[m.end() : i - 1])
+            if args not in out:
+                out.append(args)
+    return out
+
+
+def strip_comments(code: str) -> str:
+    code = re.sub(r"/\*.*?\*/", " ", code, flags=re.S)
+    return re.sub(r"//[^\n]*", "", code)
+
+
+_BIN_ASSIGN = re.compile(r"bins\s*\[\s*([^\]]+?)\s*\]\s*\.\s*(bufferSize|numBuffers)\s*=\s*([^;]+);")
+_ENTRY_ASSIGN = re.compile(r"entries\s*\[\s*([^\]]+?)\s*\]\s*\.\s*(depth|priority)\s*=\s*([^;]+);")
+_USING_NS = re.compile(r"using\s+namespace\s+([\w:]+)\s*;")
+_DIVIDER_SET = re.compile(r"DividerSet\s+(\w+)\s*(?:=\s*)?\{\s*\{(.*?)\}\s*\}\s*;", re.S)
+
+
+def using_namespaces(code: str) -> list[str]:
+    return [ns.replace("::", ".") for ns in _USING_NS.findall(code)]
+
+
+def extract_bins(code: str) -> dict[str, dict[str, str]]:
+    """Return {index_expr: {"bufferSize": expr, "numBuffers": expr}} from BufferBins assignments."""
+    out: dict[str, dict[str, str]] = {}
+    for idx, field_, expr in _BIN_ASSIGN.findall(strip_comments(code)):
+        out.setdefault(idx.strip(), {})[field_] = expr.strip()
+    return out
+
+
+def extract_entries(code: str) -> dict[str, dict[str, str]]:
+    """Return {index_expr: {"depth": expr, "priority": expr}} from ComQueue table assignments."""
+    out: dict[str, dict[str, str]] = {}
+    for idx, field_, expr in _ENTRY_ASSIGN.findall(strip_comments(code)):
+        out.setdefault(idx.strip(), {})[field_] = expr.strip()
+    return out
+
+
+def extract_divider_sets(code: str) -> dict[str, list[tuple[str, str]]]:
+    """Parse ``Svc::RateGroupDriver::DividerSet name{{{1, 0}, {2, 0}}};``."""
+    out = {}
+    for name, body in _DIVIDER_SET.findall(strip_comments(code)):
+        pairs = re.findall(r"\{\s*([^,{}]+?)\s*,\s*([^,{}]+?)\s*\}", body)
+        if not pairs:  # {1, 2, 4} style (older API: divisors only)
+            pairs = [(v.strip(), "0") for v in body.strip("{} ").split(",") if v.strip()]
+        out[name] = pairs
+    return out

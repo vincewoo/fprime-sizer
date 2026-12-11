@@ -1,0 +1,407 @@
+/* fprime-sizer HTML report. Data: <script id="report-data">. No network access needed. */
+(function () {
+  "use strict";
+  const D = JSON.parse(document.getElementById("report-data").textContent);
+  const $ = (s, r) => (r || document).querySelector(s);
+  const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
+  const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const css = (v) => getComputedStyle(document.body).getPropertyValue(v).trim();
+  const fmtB = (n) => n == null ? "–" : n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KiB` : `${(n / 1048576).toFixed(2)} MiB`;
+  const fmt = (v) => v == null ? "–" : typeof v === "number" ? (Number.isInteger(v) ? v.toLocaleString() : v.toFixed(1)) : esc(v);
+  const short = (n) => String(n).split(".").pop();
+
+  const SEV = {
+    error: { label: "Error", icon: "✖", color: "--status-critical" },
+    warning: { label: "Warning", icon: "▲", color: "--status-warning" },
+    info: { label: "Info", icon: "ⓘ", color: "--series-1" },
+  };
+  const STATUS = {
+    low: { label: "Too small", icon: "▼", color: "--status-critical" },
+    high: { label: "Oversized", icon: "▲", color: "--series-1" },
+    ok: { label: "OK", icon: "✓", color: "--status-good" },
+    unknown: { label: "Unknown", icon: "?", color: "--text-secondary" },
+  };
+  const MEM_CATS = ["queues", "stacks", "buffer pools", "com queues", "telemetry store", "frame buffers"];
+  const MEM_COLOR = (c) => `var(--series-${MEM_CATS.indexOf(c) + 1})`;
+  const sevBadge = (s) => `<span class="status"><span class="sev-dot" style="background:var(${SEV[s].color})"></span>${SEV[s].icon} ${SEV[s].label}</span>`;
+  const statusBadge = (s) => { const x = STATUS[s] || STATUS.unknown; return `<span class="status"><span class="sev-dot" style="background:var(${x.color})"></span>${x.icon} ${x.label}</span>`; };
+
+  const findingsFor = (target) => D.findings.filter((f) => f.target === target);
+  const instByName = Object.fromEntries(D.instances.map((i) => [i.name, i]));
+
+  // ---------------------------------------------------------------- tooltip
+  const tip = $("#tooltip");
+  function showTip(html, ev) { tip.innerHTML = html; tip.style.display = "block"; moveTip(ev); }
+  function moveTip(ev) {
+    const pad = 14, w = tip.offsetWidth, h = tip.offsetHeight;
+    let x = ev.clientX + pad, y = ev.clientY + pad;
+    if (x + w > innerWidth - 8) x = ev.clientX - w - pad;
+    if (y + h > innerHeight - 8) y = ev.clientY - h - pad;
+    tip.style.left = x + "px"; tip.style.top = y + "px";
+  }
+  function hideTip() { tip.style.display = "none"; }
+  document.addEventListener("mousemove", (e) => { if (tip.style.display === "block") moveTip(e); });
+
+  // ---------------------------------------------------------------- header
+  const dep = D.deployment;
+  $("#h-title").textContent = `F´ sizing report: ${dep.topology}`;
+  document.title = `F´ sizing: ${dep.topology}`;
+  $("#h-sub").textContent = `${D.instances.length} instances · ${D.connections.length} connections · ${dep.fpp_files} FPP files · margin ×${D.options.margin}` +
+    (D.telemetry ? ` · telemetry: ${D.telemetry.lines.toLocaleString()} samples from ${D.telemetry.sources.map((s) => s.split("/").pop()).join(", ")}` : " · static analysis only (no telemetry)");
+  $("#h-chips").innerHTML = ["error", "warning", "info"].map((s) => `<span class="chip"><span class="sev-dot" style="background:var(${SEV[s].color})"></span>${SEV[s].icon} ${D.summary[s] || 0} ${SEV[s].label.toLowerCase()}${(D.summary[s] || 0) === 1 ? "" : "s"}</span>`).join("");
+
+  // theme toggle
+  $("#theme-btn").addEventListener("click", () => {
+    const root = document.documentElement;
+    const dark = root.dataset.theme ? root.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+    root.dataset.theme = dark ? "light" : "dark";
+    if (cy) styleGraph();
+  });
+
+  // tabs
+  let graphReady = false;
+  $$("#tabs button").forEach((b) => b.addEventListener("click", () => selectTab(b.dataset.tab)));
+  function selectTab(name) {
+    $$("#tabs button").forEach((x) => x.setAttribute("aria-selected", x.dataset.tab === name ? "true" : "false"));
+    $$(".tab").forEach((t) => t.classList.toggle("active", t.id === "tab-" + name));
+    if (name === "graph") { if (!graphReady) { initGraph(); graphReady = true; } else cy.resize(); }
+  }
+
+  // ---------------------------------------------------------------- overview tiles
+  (function tiles() {
+    const mem = D.memory;
+    const saving = D.items.filter((i) => i.memory_current != null && i.memory_suggested != null && i.status === "high")
+      .reduce((a, i) => a + Math.max(0, i.memory_current - i.memory_suggested), 0);
+    const low = D.items.filter((i) => i.status === "low").length;
+    const queues = D.items.filter((i) => i.category === "queue").length;
+    const pools = D.pools.length;
+    const t = [
+      ["Sized resources RAM", fmtB(mem.total), "queues, stacks, pools, ComQueue, TlmChan"],
+      ["Possible savings", fmtB(saving), "from items flagged oversized"],
+      ["Undersized items", String(low), "estimated need above current size"],
+      ["Queues / pools", `${queues} / ${pools}`, `${D.comqueues.reduce((a, c) => a + c.entries.length, 0)} ComQueue entries`],
+    ];
+    $("#tiles").innerHTML = t.map(([k, v, d]) => `<div class="tile"><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div><div class="d">${esc(d)}</div></div>`).join("");
+  })();
+
+  // ---------------------------------------------------------------- memory chart
+  (function memChart() {
+    const groups = Object.entries(D.memory.by_group).map(([g, cats]) => ({ g, cats, total: Object.values(cats).reduce((a, b) => a + b, 0) }))
+      .sort((a, b) => b.total - a.total);
+    const max = Math.max(1, ...groups.map((g) => g.total));
+    const present = MEM_CATS.filter((c) => groups.some((g) => g.cats[c]));
+    let h = `<div class="mlegend">${present.map((c) => `<span><span class="swatch" style="background:${MEM_COLOR(c)}"></span>${esc(c)}</span>`).join("")}</div>`;
+    for (const g of groups) {
+      h += `<div class="mrow"><div class="lbl" title="${esc(g.g)}">${esc(g.g)}</div><div class="mbar" style="width:${(100 * g.total / max).toFixed(2)}%">`;
+      for (const c of MEM_CATS) {
+        const v = g.cats[c];
+        if (!v) continue;
+        h += `<div class="seg" style="flex:${v};background:${MEM_COLOR(c)}" data-tip="${esc(`<b>${g.g}</b> · ${c}<br>${fmtB(v)} (${(100 * v / g.total).toFixed(0)}% of group)`)}"></div>`;
+      }
+      h += `</div><div class="val">${fmtB(g.total)}</div></div>`;
+    }
+    $("#mem-chart").innerHTML = h;
+    $$("#mem-chart .seg").forEach((s) => { s.addEventListener("mouseenter", (e) => showTip(s.dataset.tip, e)); s.addEventListener("mouseleave", hideTip); });
+    const rows = D.memory.entries.slice().sort((a, b) => b.bytes - a.bytes);
+    $("#mem-table").innerHTML = `<table class="t"><thead><tr><th>Group</th><th>Category</th><th>Resource</th><th class="num">Bytes</th><th class="num">Suggested</th></tr></thead><tbody>` +
+      rows.map((r) => `<tr><td>${esc(r.group)}</td><td>${esc(r.category)}</td><td class="mono">${esc(r.target)}</td><td class="num">${fmtB(r.bytes)}</td><td class="num">${r.suggested != null ? fmtB(r.suggested) : "–"}</td></tr>`).join("") + "</tbody></table>";
+  })();
+
+  // ---------------------------------------------------------------- findings
+  function findingHTML(f) {
+    const cs = f.current != null || f.suggested != null
+      ? `<div class="cs">${fmt(f.current)} <span class="arrow">→</span> <b>${fmt(f.suggested)}</b> ${esc(f.unit || "")}</div>` : "<div></div>";
+    return `<div class="finding"><div>${sevBadge(f.severity)}<div class="meta">${esc(f.rule)} · ${esc(f.category)}${f.evidence !== "static" ? " · " + esc(f.evidence) : ""}</div></div>
+      <div><div class="ttl">${esc(f.title)} <span class="meta mono">${esc(f.target)}</span></div><div class="msg">${esc(f.message)}</div>${f.rationale ? `<div class="why">${esc(f.rationale)}</div>` : ""}</div>${cs}</div>`;
+  }
+  (function findings() {
+    const cats = [...new Set(D.findings.map((f) => f.category))].sort();
+    $("#find-filters").innerHTML = ["error", "warning", "info"].map((s) => `<label><input type="checkbox" data-sev="${s}" checked> ${sevBadge(s)}</label>`).join("") +
+      `<select id="f-cat"><option value="">All categories</option>${cats.map((c) => `<option>${esc(c)}</option>`).join("")}</select>`;
+    const draw = () => {
+      const sev = new Set($$("#find-filters input[data-sev]").filter((x) => x.checked).map((x) => x.dataset.sev));
+      const cat = $("#f-cat").value;
+      const list = D.findings.filter((f) => sev.has(f.severity) && (!cat || f.category === cat));
+      $("#findings").innerHTML = list.length ? list.map(findingHTML).join("") : `<p class="hint">${D.findings.length ? "No findings match the filters." : "✓ No sizing findings."}</p>`;
+    };
+    $$("#find-filters input, #find-filters select").forEach((x) => x.addEventListener("change", draw));
+    draw();
+  })();
+
+  // ---------------------------------------------------------------- item tables
+  function ubar(cur, need, sug) {
+    if (cur == null || need == null) return "";
+    const max = Math.max(cur, need, sug || 0, 1);
+    const color = need > cur ? "var(--status-critical)" : "var(--series-1)";
+    return `<span class="ubar" title="needed ${need} of ${cur}"><span class="fill" style="width:${Math.min(100, 100 * need / max)}%;background:${color}"></span><span class="tick" style="left:calc(${100 * cur / max}% - 1px)"></span></span>`;
+  }
+  function itemTable(items, opts) {
+    opts = opts || {};
+    if (!items.length) return `<p class="hint">None in this deployment.</p>`;
+    return `<table class="t"><thead><tr><th>${opts.first || "Item"}</th>${opts.extraHead || ""}<th class="num">Current</th><th class="num">Needed</th><th>Need vs current</th><th class="num">Suggested</th><th>Status</th><th class="num">Memory</th><th class="num">At suggested</th><th>Basis</th></tr></thead><tbody>` +
+      items.map((i) => `<tr class="${opts.click ? "clickable" : ""}" data-inst="${esc(i.target)}"><td class="mono">${esc(opts.labelFn ? opts.labelFn(i) : i.label)}</td>${opts.extraCell ? opts.extraCell(i) : ""}
+        <td class="num">${fmt(i.current)}</td><td class="num">${fmt(i.needed)}${i.observed != null ? `<div class="small">obs. ${fmt(i.observed)}</div>` : ""}</td><td>${ubar(i.current, i.needed, i.suggested)}</td>
+        <td class="num"><b>${fmt(i.suggested)}</b></td><td>${statusBadge(i.status)}</td><td class="num">${fmtB(i.memory_current)}</td><td class="num">${fmtB(i.memory_suggested)}</td><td class="basis">${esc(i.basis)}</td></tr>`).join("") + "</tbody></table>";
+  }
+  function wireClicks(root) {
+    $$("tr.clickable", root).forEach((tr) => tr.addEventListener("click", () => { selectTab("graph"); focusNode(tr.dataset.inst); }));
+  }
+
+  const statusOrder = { low: 0, high: 1, unknown: 2, ok: 3 };
+  const queues = D.items.filter((i) => i.category === "queue").sort((a, b) => statusOrder[a.status] - statusOrder[b.status] || a.target.localeCompare(b.target));
+  $("#queues").innerHTML = itemTable(queues, {
+    first: "Instance", click: true, labelFn: (i) => i.target,
+    extraHead: "<th>Kind</th><th class=\"num\">Msg size</th>",
+    extraCell: (i) => `<td>${esc(i.extra.kind)}</td><td class="num">${fmtB(i.extra.msg_size)}</td>`,
+  });
+  wireClicks($("#queues"));
+
+  // buffer pools
+  (function buffers() {
+    const pools = D.items.filter((i) => i.category === "buffer-pool");
+    if (!pools.length) { $("#buffers").innerHTML = `<div class="card"><p class="hint">No Svc.BufferManager instances in this deployment.</p></div>`; return; }
+    $("#buffers").innerHTML = pools.map((p) => {
+      const bins = p.extra.bins || [];
+      const reqs = Object.entries(p.extra.requests || {});
+      const maxSize = Math.max(1, ...bins.map((b) => b.size || 0), ...reqs.map(([, r]) => r.size || 0));
+      const binRows = bins.map((b, i) => {
+        const users = reqs.filter(([, r]) => r.size != null && b.size != null && r.size <= b.size).map(([a]) => short(a));
+        return `<tr><td class="num">${i}</td><td class="num">${fmt(b.size)} B</td><td class="num">${fmt(b.count)}</td><td class="num">${fmtB((b.size || 0) * (b.count || 0))}</td>
+          <td><span class="ubar" style="width:160px"><span class="fill" style="width:${100 * (b.size || 0) / maxSize}%"></span>${reqs.filter(([, r]) => r.size).map(([a, r]) => `<span class="tick" title="${esc(short(a))}: ${r.size} B" style="left:calc(${100 * r.size / maxSize}% - 1px)"></span>`).join("")}</span></td>
+          <td class="basis">${users.length ? "fits " + esc(users.join(", ")) : "no modelled client"}</td><td class="small mono">${esc(b.size_expr)} × ${esc(b.count_expr)}</td></tr>`;
+      }).join("");
+      const reqRows = reqs.map(([a, r]) => `<tr class="clickable" data-inst="${esc(a)}"><td class="mono">${esc(a)}</td><td class="num">${r.size != null ? fmt(r.size) + " B" : "unknown"}</td><td class="num">${fmt(r.held)}</td><td class="basis">${esc(r.basis)}<div class="small">in flight: ${esc((r.path || []).join(" + "))}</div></td></tr>`).join("");
+      const fs = findingsFor(p.target);
+      return `<div class="card"><h2 class="mono">${esc(p.target)}</h2>
+        <div class="kv"><div>Buffers</div><div>${fmt(p.current)} total · ${fmtB(p.memory_current)}</div>
+        <div>Needed</div><div>${fmt(p.needed)} <span class="small">(${esc(p.basis)})</span></div>
+        <div>Suggested</div><div><b>${fmt(p.suggested)}</b>${p.extra.suggested_bin_size ? ` × ${p.extra.suggested_bin_size} B (${fmtB(p.memory_suggested)})` : ""} ${statusBadge(p.status)}</div>
+        <div>Returned by</div><div class="mono">${esc((p.extra.returners || []).join(", ") || "–")}</div></div>
+        <h3>Bins</h3><p class="hint">Bar = bin size; ticks = largest request of each client. BufferManager gives out the first free buffer that fits, scanning bins in order.</p>
+        <table class="t"><thead><tr><th class="num">#</th><th class="num">Size</th><th class="num">Count</th><th class="num">Memory</th><th>Size vs requests</th><th>Used by</th><th>Configured as</th></tr></thead><tbody>${binRows}</tbody></table>
+        <h3>Clients (allocators)</h3><table class="t"><thead><tr><th>Instance</th><th class="num">Largest request</th><th class="num">Max in flight</th><th>Basis</th></tr></thead><tbody>${reqRows || '<tr><td colspan="4" class="hint">No allocators connected.</td></tr>'}</tbody></table>
+        ${fs.length ? "<h3>Findings</h3>" + fs.map(findingHTML).join("") : ""}</div>`;
+    }).join("");
+    wireClicks($("#buffers"));
+  })();
+
+  // ComQueue
+  (function comq() {
+    const items = D.items.filter((i) => i.category === "comqueue");
+    $("#comqueue").innerHTML = itemTable(items, {
+      first: "Entry", extraHead: "<th>Sources</th><th class=\"num\">Priority</th><th class=\"num\">Entry size</th>",
+      extraCell: (i) => `<td class="mono">${esc((i.extra.sources || []).join(", ") || "–")}</td><td class="num">${fmt(i.extra.priority)}</td><td class="num">${fmtB(i.extra.entry_size)}</td>`,
+    }) + D.comqueues.flatMap((c) => c.notes).map((n) => `<p class="hint">note: ${esc(n)}</p>`).join("");
+  })();
+
+  // Rate groups
+  (function rgs() {
+    if (!D.rate_groups.length) { $("#rategroups").innerHTML = `<p class="hint">No rate groups found.</p>`; return; }
+    const note = dep.base_rate_assumed ? `<p class="hint">Rates assume a 1 Hz driver tick (pass <code>--base-rate-hz</code> for real rates); dividers come from the deployment's <code>DividerSet</code>.</p>` : "";
+    $("#rategroups").innerHTML = note + `<table class="t"><thead><tr><th>Rate group</th><th>Driver</th><th class="num">Divider</th><th class="num">Rate</th><th class="num">Priority</th><th>Members (in call order)</th><th>Findings</th></tr></thead><tbody>` +
+      D.rate_groups.map((r) => `<tr class="clickable" data-inst="${esc(r.instance)}"><td class="mono">${esc(r.instance)}</td><td class="mono">${esc(r.driver ? short(r.driver) + (r.driver_index != null ? `[${r.driver_index}]` : "") : "–")}</td>
+        <td class="num">${fmt(r.divider)}</td><td class="num">${r.rate_hz ? r.rate_hz.toPrecision(3) + " Hz" : "–"}</td><td class="num">${fmt(r.priority)}</td>
+        <td class="mono small">${r.members.map(([i, p], k) => `${k}: ${esc(i)}.${esc(p)}${instByName[i] && instByName[i].kind !== "passive" ? " (async)" : ""}`).join("<br>")}</td>
+        <td>${findingsFor(r.instance).map((f) => sevBadge(f.severity) + " " + esc(f.title)).join("<br>") || "–"}</td></tr>`).join("") + "</tbody></table>";
+    wireClicks($("#rategroups"));
+  })();
+
+  // Tables / config
+  $("#tables").innerHTML = itemTable(D.items.filter((i) => i.category === "table"), { first: "Setting" });
+  $("#config").innerHTML = `<table class="t"><thead><tr><th>Name</th><th class="num">Value</th><th>Source</th></tr></thead><tbody>` +
+    Object.entries(D.constants).map(([k, v]) => `<tr><td class="mono">${esc(k)}</td><td class="num">${fmt(v)}</td><td class="small">FPP constant</td></tr>`).join("") +
+    Object.entries(D.config).map(([k, v]) => `<tr><td class="mono">${esc(k)}</td><td class="num">${fmt(v)}</td><td class="small mono">${esc(D.config_sources[k] || "")}</td></tr>`).join("") + "</tbody></table>";
+
+  // About / assumptions
+  $("#about").innerHTML = `<h2>How the estimates are made</h2>
+    <p>Every number is a model with its basis printed beside it. Treat suggestions as starting points, and confirm them with telemetry from a representative run (<code>--telemetry logs/</code>).</p>
+    <ul>
+    <li><b>Queues</b>: needed depth = messages that can arrive at once, summed over the async inputs: 1 per scheduler/caller connection, 1 per health pinger, one response per command source, 1 per internal port or async command. ComQueue inputs count telemetry packets per TlmChan run and an event burst of ${D.options.event_burst}. Override any port with <code>[burst]</code> in a hints file.</li>
+    <li><b>Buffer pools</b>: each client's largest request comes from F´ component behaviour (framer header + FW_COM_BUFFER_MAX_SIZE, driver buffer_size, frame accumulator/detector limits). Buffers in flight are bounded by the queues on the buffer's path (an upper bound). With telemetry, HiBuffs replaces the static bound.</li>
+    <li><b>ComQueue</b>: needed depth = per-source burst × ${D.options.burst_cycles} downlink cycles of backlog, or the telemetry high-water mark if larger.</li>
+    <li><b>Tables</b>: CMD_DISPATCHER_DISPATCH_TABLE_SIZE ≥ opcodes, TLMCHAN_HASH_BUCKETS ≥ channels, PRMDB_NUM_DB_ENTRIES ≥ parameters; FW_*_BUFFER_MAX_SIZE ≥ largest serialized payload.</li>
+    <li><b>Memory</b> estimates use approximate per-item overheads; they show where RAM goes rather than exact byte counts.</li>
+    <li>Suggested = needed × margin ${D.options.margin}, rounded up.</li></ul>
+    ${D.telemetry ? `<h3>Telemetry</h3><ul>${D.telemetry.sources.map((s) => `<li class="mono">${esc(s)}</li>`).join("")}</ul>` : ""}
+    ${dep.notes.length ? `<h3>Ingestion notes</h3><ul>${dep.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>` : ""}
+    <p class="small">Deployment: <span class="mono">${esc(dep.deployment_dir)}</span> · F´: <span class="mono">${esc(dep.fprime_root || "?")}</span>${D.options.hints_file ? ` · hints: <span class="mono">${esc(D.options.hints_file)}</span>` : ""} · ${esc(D.tool.name)} ${esc(D.tool.version)}</p>`;
+
+  // ---------------------------------------------------------------- graph
+  let cy = null;
+  let fcoseOK = false;
+  const worst = {};
+  for (const f of D.findings) {
+    const rank = { error: 3, warning: 2, info: 1 }[f.severity];
+    if (!worst[f.target] || rank > worst[f.target]) worst[f.target] = rank;
+  }
+  const queueItem = Object.fromEntries(D.items.filter((i) => i.category === "queue").map((i) => [i.target, i]));
+  const poolItem = Object.fromEntries(D.items.filter((i) => i.category === "buffer-pool").map((i) => [i.target, i]));
+
+  function nodeLabel(i) {
+    const w = worst[i.name];
+    const mark = w === 3 ? "✖ " : w === 2 ? "▲ " : "";
+    let l = mark + short(i.name);
+    if (i.queue_size != null) l += `\nQ ${i.queue_size}` + (queueItem[i.name] && queueItem[i.name].suggested != null && queueItem[i.name].status !== "ok" ? ` → ${queueItem[i.name].suggested}` : "");
+    if (poolItem[i.name]) l += `\n${poolItem[i.name].current} bufs · ${fmtB(poolItem[i.name].memory_current)}`;
+    return l;
+  }
+
+  function buildElements() {
+    const showPattern = $("#g-pattern").checked, showPassive = $("#g-passive").checked, showIso = $("#g-isolated").checked;
+    const conns = D.connections.filter((c) => showPattern || !c.pattern);
+    const deg = {};
+    conns.forEach((c) => { deg[c.src] = (deg[c.src] || 0) + 1; deg[c.dst] = (deg[c.dst] || 0) + 1; });
+    const visible = new Set(D.instances.filter((i) => (showPassive || i.kind !== "passive" || poolItem[i.name]) && (showIso || deg[i.name])).map((i) => i.name));
+    const els = [];
+    const groups = [...new Set(D.instances.filter((i) => visible.has(i.name)).map((i) => i.group))];
+    groups.forEach((g) => els.push({ data: { id: "grp:" + g, label: g }, classes: "group" }));
+    D.instances.forEach((i) => {
+      if (!visible.has(i.name)) return;
+      const cls = [i.kind, i.component === "Svc.BufferManager" ? "pool" : "", i.component === "Svc.ComQueue" ? "comqueue" : "",
+        worst[i.name] === 3 ? "sev-error" : worst[i.name] === 2 ? "sev-warning" : worst[i.name] === 1 ? "sev-info" : ""].filter(Boolean).join(" ");
+      els.push({ data: { id: i.name, parent: "grp:" + i.group, label: nodeLabel(i) }, classes: cls });
+    });
+    const seen = new Map();
+    conns.forEach((c) => {
+      if (!visible.has(c.src) || !visible.has(c.dst) || c.src === c.dst) return;
+      const kind = c.carries_buffer ? "buffer" : c.dst_kind === "async" ? "async" : "sync";
+      const key = `${c.src}|${c.dst}|${kind}`;
+      if (seen.has(key)) { seen.get(key).data.ports.push(`${c.src_port} → ${c.dst_port}`); return; }
+      const e = { data: { id: "e" + seen.size, source: c.src, target: c.dst, ports: [`${c.src_port} → ${c.dst_port}`], ptype: c.port_type, qfull: c.queue_full }, classes: kind + (c.pattern ? " pattern" : "") };
+      seen.set(key, e);
+      els.push(e);
+    });
+    return els;
+  }
+
+  function graphStyle() {
+    const v = (n) => css(n);
+    return [
+      { selector: "node", style: { "label": "data(label)", "text-wrap": "wrap", "text-valign": "center", "text-halign": "center", "font-size": 13, "color": v("--text-primary"),
+        "shape": "round-rectangle", "width": (n) => labelW(n), "height": (n) => labelH(n), "padding": "8px", "background-color": v("--node-passive"), "border-width": 1, "border-color": v("--neutral-edge") } },
+      { selector: "node.active", style: { "background-color": v("--node-active"), "border-color": v("--series-1"), "border-width": 1.5 } },
+      { selector: "node.queued", style: { "background-color": v("--node-queued"), "border-color": v("--series-3"), "border-width": 1.5 } },
+      { selector: "node.pool", style: { "shape": "barrel", "background-color": v("--node-pool"), "border-color": v("--series-2"), "border-width": 1.5, "padding": "10px" } },
+      { selector: "node.comqueue", style: { "shape": "round-octagon", "padding": "11px" } },
+      { selector: "node.sev-warning", style: { "border-color": v("--status-warning"), "border-width": 3 } },
+      { selector: "node.sev-error", style: { "border-color": v("--status-critical"), "border-width": 3.5 } },
+      { selector: "node.group", style: { "label": "data(label)", "text-valign": "top", "text-halign": "center", "font-size": 15, "font-weight": 600, "color": v("--text-secondary"),
+        "background-color": v("--group-bg"), "background-opacity": 1, "border-width": 1, "border-style": "dashed", "border-color": v("--border"), "shape": "round-rectangle", "padding": "14px" } },
+      { selector: "edge", style: { "width": 1.2, "curve-style": "bezier", "target-arrow-shape": "triangle", "arrow-scale": 0.8, "line-color": v("--neutral-edge"), "target-arrow-color": v("--neutral-edge"), "opacity": 0.85 } },
+      { selector: "edge.async", style: { "line-color": v("--series-1"), "target-arrow-color": v("--series-1"), "width": 1.6 } },
+      { selector: "edge.buffer", style: { "line-color": v("--series-2"), "target-arrow-color": v("--series-2"), "width": 2, "line-style": "dashed", "line-dash-pattern": [6, 3] } },
+      { selector: "edge.pattern", style: { "opacity": 0.35, "width": 0.8 } },
+      { selector: ".faded", style: { "opacity": 0.12 } },
+      { selector: "node:selected", style: { "overlay-color": v("--series-1"), "overlay-opacity": 0.15, "overlay-padding": 4 } },
+      { selector: "edge.hl", style: { "opacity": 1, "width": 2.6, "z-index": 10 } },
+    ];
+  }
+  function labelW(n) { const l = String(n.data("label") || ""); return Math.max(40, Math.max(...l.split("\n").map((x) => x.length)) * 7.4); }
+  function labelH(n) { return String(n.data("label") || "").split("\n").length * 16; }
+  function styleGraph() { cy.style(graphStyle()); }
+
+  function legend() {
+    $("#g-legend").innerHTML = `
+      <span class="item"><span class="box" style="background:var(--node-active);border-color:var(--series-1)"></span>active</span>
+      <span class="item"><span class="box" style="background:var(--node-queued);border-color:var(--series-3)"></span>queued</span>
+      <span class="item"><span class="box" style="background:var(--node-passive)"></span>passive</span>
+      <span class="item"><span class="box" style="background:var(--node-pool);border-color:var(--series-2);border-radius:6px"></span>buffer pool</span>
+      <span class="item"><span class="line" style="border-color:var(--series-1)"></span>async call</span>
+      <span class="item"><span class="line" style="border-color:var(--neutral-edge)"></span>sync call</span>
+      <span class="item"><span class="line" style="border-color:var(--series-2);border-top-style:dashed"></span>buffer flow</span>
+      <span class="item"><span class="box" style="border-color:var(--status-critical);border-width:3px"></span>✖ error</span>
+      <span class="item"><span class="box" style="border-color:var(--status-warning);border-width:3px"></span>▲ warning</span>`;
+  }
+
+  function layout() {
+    const opts = { name: fcoseOK ? "fcose" : "cose", quality: "proof", animate: false, randomize: true,
+      nodeDimensionsIncludeLabels: true, nodeRepulsion: 6500, idealEdgeLength: 70, edgeElasticity: 0.45, nestingFactor: 0.1, gravity: 0.35,
+      gravityCompound: 2.0, gravityRangeCompound: 1.0, packComponents: true, tile: true, nodeSeparation: 40, padding: 20 };
+    try { cy.layout(opts).run(); } catch (e) { cy.layout({ name: "cose", animate: false }).run(); }
+  }
+
+  function initGraph() {
+    if (typeof cytoscapeFcose !== "undefined") { try { cytoscape.use(cytoscapeFcose); fcoseOK = true; } catch (e) { fcoseOK = true; } }
+    legend();
+    cy = cytoscape({ container: $("#cy"), elements: buildElements(), style: graphStyle(), minZoom: 0.1, maxZoom: 3 });
+    layout();
+    cy.on("tap", "node", (e) => { const n = e.target; if (n.hasClass("group")) return; select(n.id()); });
+    cy.on("tap", (e) => { if (e.target === cy) { clearHL(); } });
+    cy.on("mouseover", "edge", (e) => {
+      const d = e.target.data();
+      showTip(`<b>${esc(short(d.source))} → ${esc(short(d.target))}</b><br>${d.ports.map(esc).join("<br>")}<br><span class="small">${esc(d.ptype)}${d.qfull ? " · on full: " + esc(d.qfull) : ""}</span>`, e.originalEvent);
+    });
+    cy.on("mouseout", "edge", hideTip);
+    cy.on("mouseover", "node", (e) => {
+      const n = e.target; if (n.hasClass("group")) return;
+      const i = instByName[n.id()];
+      if (i) showTip(`<b>${esc(i.name)}</b><br>${esc(i.component)} · ${esc(i.kind)}${i.queue_size != null ? `<br>queue ${i.queue_size} × ${fmtB(i.msg_size)}` : ""}`, e.originalEvent);
+    });
+    cy.on("mouseout", "node", hideTip);
+    const rebuild = () => { cy.elements().remove(); cy.add(buildElements()); layout(); };
+    ["#g-pattern", "#g-passive", "#g-isolated"].forEach((s) => $(s).addEventListener("change", rebuild));
+    $("#g-fit").addEventListener("click", () => cy.fit(undefined, 30));
+    $("#g-relayout").addEventListener("click", layout);
+    $("#g-search").addEventListener("input", (e) => {
+      const q = e.target.value.trim().toLowerCase();
+      cy.nodes().removeClass("faded");
+      if (!q) return;
+      const hits = cy.nodes().filter((n) => !n.hasClass("group") && n.id().toLowerCase().includes(q));
+      cy.nodes().not(hits).not(hits.ancestors()).addClass("faded");
+      if (hits.length === 1) { cy.animate({ center: { eles: hits[0] }, zoom: Math.max(cy.zoom(), 1.1) }, { duration: 250 }); select(hits[0].id()); }
+    });
+  }
+
+  function clearHL() { cy.elements().removeClass("faded hl"); }
+
+  function focusNode(name) {
+    if (!cy) return;
+    let n = cy.getElementById(name);
+    if (!n.length) { $("#g-passive").checked = true; $("#g-isolated").checked = true; cy.elements().remove(); cy.add(buildElements()); layout(); n = cy.getElementById(name); }
+    if (n.length) { cy.animate({ center: { eles: n }, zoom: 1.3 }, { duration: 250 }); select(name); }
+  }
+
+  function select(name) {
+    const n = cy.getElementById(name);
+    clearHL();
+    const hood = n.closedNeighborhood();
+    cy.elements().not(hood).not(hood.ancestors()).addClass("faded");
+    n.connectedEdges().addClass("hl");
+    cy.$(":selected").unselect(); n.select();
+    panel(name);
+  }
+
+  function panel(name) {
+    const i = instByName[name];
+    if (!i) return;
+    const q = queueItem[name];
+    const model = D.queue_models[name] || [];
+    const fs = findingsFor(name);
+    const ins = D.connections.filter((c) => c.dst === name && !c.pattern);
+    const outs = D.connections.filter((c) => c.src === name && !c.pattern);
+    const cnt = (o) => `${o.n_commands} cmds · ${o.n_channels} channels · ${o.n_events} events · ${o.n_params} params`;
+    let h = `<h3>${esc(i.name)}</h3><div class="small">${esc(i.component)} · ${esc(i.kind)}${i.location ? ` · <span class="mono">${esc(i.location.split("/").slice(-2).join("/"))}</span>` : ""}</div>`;
+    h += `<div class="kv">`;
+    if (i.queue_size != null) h += `<div>Queue</div><div>${i.queue_size} msgs × ${fmtB(i.msg_size)}${q ? ` · ${statusBadge(q.status)}` : ""}</div>`;
+    if (q) h += `<div>Needed</div><div>${fmt(q.needed)} → suggest <b>${fmt(q.suggested)}</b></div><div>Queue RAM</div><div>${fmtB(q.memory_current)} (at suggested ${fmtB(q.memory_suggested)})</div>`;
+    if (i.stack_size != null) h += `<div>Stack</div><div>${fmtB(i.stack_size)}</div>`;
+    if (i.priority != null) h += `<div>Priority</div><div>${i.priority}${i.cpu != null ? ` · cpu ${i.cpu}` : ""}</div>`;
+    h += `<div>Dictionary</div><div>${cnt(i)}</div></div>`;
+    if (fs.length) h += `<h3>Findings</h3>` + fs.map((f) => `<div style="margin-bottom:8px">${sevBadge(f.severity)} <b>${esc(f.title)}</b><div>${esc(f.message)}</div>${f.suggested != null ? `<div>Suggested: <b>${fmt(f.suggested)}</b> ${esc(f.unit)}</div>` : ""}</div>`).join("");
+    if (model.length) {
+      h += `<h3>Queue burst model</h3><table class="t"><thead><tr><th>Async input</th><th class="num">Burst</th><th>On full</th></tr></thead><tbody>` +
+        model.map((m) => `<tr><td class="mono">${esc(m.port)}<div class="small">${esc(m.basis)}</div></td><td class="num">${m.burst}</td><td>${esc(m.queue_full)}</td></tr>`).join("") + `</tbody></table>`;
+    }
+    const pool = D.pools.find((p) => p.instance === name);
+    if (pool) h += `<h3>Bins</h3>` + pool.bins.map((b, k) => `<div class="mono">[${k}] ${fmt(b.size)} B × ${fmt(b.count)}</div>`).join("") + `<div class="small">See the Buffer pools tab for clients and requests.</div>`;
+    const cq = D.comqueues.find((c) => c.instance === name);
+    if (cq) h += `<h3>Priority queues</h3>` + cq.entries.map((e) => `<div class="mono">${esc(e.port)}[${e.port_index}] depth ${fmt(e.depth)} prio ${fmt(e.priority)} ← ${esc(e.sources.map(short).join(", ") || "–")}</div>`).join("");
+    const conn = (c, dir) => `<div class="mono small">${dir === "in" ? `${esc(c.src)}.${esc(c.src_port)} → ${esc(c.dst_port)}` : `${esc(c.src_port)} → ${esc(c.dst)}.${esc(c.dst_port)}`} <span class="small">(${esc(c.dst_kind)})</span></div>`;
+    if (ins.length) h += `<h3>Inputs (${ins.length})</h3>` + ins.map((c) => conn(c, "in")).join("");
+    if (outs.length) h += `<h3>Outputs (${outs.length})</h3>` + outs.map((c) => conn(c, "out")).join("");
+    $("#panel").innerHTML = h;
+  }
+
+  // open graph straight away if hash says so
+  if (location.hash === "#graph") selectTab("graph");
+})();

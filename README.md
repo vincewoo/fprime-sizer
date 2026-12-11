@@ -1,0 +1,166 @@
+# fprime-sizer
+
+A sizing analyzer for **F´ (F Prime) v4.x** deployments. It reads a deployment's FPP model, phase code and
+config headers, and checks the size settings that are easy to get wrong:
+
+- message queue depths of active/queued components
+- BufferManager bins (buffer size and count) against what connected clients request
+- ComQueue entry depths
+- framework tables (command dispatch, sequencer, TlmChan hash buckets, PrmDb, `FW_*_BUFFER_MAX_SIZE`)
+- rate group priorities and timing
+
+It suggests a size for each setting and estimates the deployment's RAM. It can also take **runtime telemetry** from a
+GDS log (high-water marks, drops, cycle slips) to confirm or tighten those suggestions.
+
+Output formats: a terminal summary, JSON (for CI), and a self-contained, offline **interactive HTML report**. The report has a
+topology graph, queue, buffer-pool, ComQueue and rate-group views, a memory breakdown and all findings.
+
+See [`examples/ref-report.html`](examples/ref-report.html) (F´'s upstream `Ref` deployment) and
+[`examples/ref-undersized-report.html`](examples/ref-undersized-report.html). The second one is `Ref` with deliberate sizing
+mistakes, analyzed together with **synthetic** telemetry ([`examples/synthetic-channel.log`](examples/synthetic-channel.log),
+made up for the demo). `python examples/make_examples.py <fprime-checkout>` regenerates both.
+
+## Install
+
+```bash
+pip install .
+```
+
+Requires Python ≥ 3.10. The FPP model is read with the native `fprime-fpp-python` bindings (the same analyzer F´ v4 builds
+with), so **no Java and no `fprime-util generate` build step** are needed.
+
+## Usage
+
+```bash
+fprime-sizer analyze path/to/MyDeployment --html report.html
+```
+
+The F´ framework, project root, config directory and libraries are discovered from the project's `settings.ini`. Override
+them with `--fprime-root`, `--project-root`, `--config-dir` and `--lib`.
+
+| Option | Meaning |
+|---|---|
+| `--topology NAME` | Topology to analyze (default: the deployment's top-level topology) |
+| `-t, --telemetry PATH` | GDS `channel.log`, a CSV export, or a log directory (repeatable) |
+| `--hints FILE` | TOML hints file (see below) |
+| `--margin X` | Safety factor applied to estimates (default 1.25) |
+| `--base-rate-hz HZ` | Rate of the rate-group driver's input tick (enables timing checks) |
+| `--html FILE` / `--json FILE` | Write the HTML report / JSON results |
+| `--exclude DIR`, `--fpp FILE` | Leave out FPP sources / add extra ones |
+| `--fail-on error\|warning\|never` | Exit code policy for CI (default `error`) |
+| `-v` / `-q` | Print sizing tables too / print the summary only |
+
+Exit codes: `0` OK; `1` findings at or above `--fail-on`; `2` the model could not be loaded.
+
+### Telemetry
+
+Pass the GDS log directory (it looks for `**/channel.log` and `*channel*.csv`) or individual files. The plain format
+(`TIME: Instance.Channel = value`), the verbose format and CSV are all read. For each channel it keeps the maximum
+(element-wise for arrays) and the last value. The analysis uses these channels:
+
+- BufferManager: `HiBuffs`, `NoBuffs`, `EmptyBuffs`, `TotalBuffs`, `CurrBuffs`
+- ComQueue: `comQueueDepth`, `buffQueueDepth`, `*IngressDropped`, `*ManagedDropped`
+- ActiveRateGroup: `RgMaxTime`, `RgCycleSlips`
+
+Telemetry from a short or quiet run understates the worst case. Use logs from stressful operations (file downlink,
+sequences, fault responses).
+
+### Hints file
+
+```toml
+margin = 1.25
+base_rate_hz = 10
+event_burst = 20        # events emitted back-to-back
+burst_cycles = 2        # downlink cycles a ComQueue entry should absorb
+
+[burst]                 # messages arriving at once on an async input port
+"CdhCore.cmdDisp.seqCmdBuff" = 2
+
+[alloc]                 # largest buffer (bytes) an allocator requests
+"DataProducts.dpMgr" = 8192
+
+[ignore]
+rules = ["Q002"]
+targets = ["Ref.SG1"]
+```
+
+## How sizes are estimated
+
+**Queue burst model.** Each async input port contributes the number of messages that can arrive "at once":
+
+- one per connected caller
+- one per pinger for `Svc.Ping`
+- one per command source for command responses
+- one for async commands
+- for ComQueue: packets per TlmChan/TlmPacketizer run, or the event burst
+
+needed = sum of contributions; suggested = `nice(needed × margin)`. Message size = largest serialized argument size + port
+index + header, so queue RAM ≈ depth × message size.
+
+**Buffer pools.** Allocation sizes come from a per-component knowledge table, using arguments read from phase code and
+deployment C++. Examples: `TcpClient.configure(..., buffer_size)`, the framer header + payload + trailer, FrameAccumulator,
+GenericHub. BufferManager hands out the first bin with `size ≥ request`, so each client is mapped to its bin. Buffers in
+flight are estimated from the queue depths along each client's buffer path.
+
+Unknown values (unresolvable C++ expressions, allocators the tool doesn't know) are reported as such and can be supplied with
+`[alloc]` hints. They never break the run.
+
+## Rules
+
+| ID | Severity | Check |
+|---|---|---|
+| Q001 | error/warning | Queue smaller than the burst model (error when an `assert` port is involved and the shortfall is large) |
+| Q002 | info | Queue far larger than needed (≥ 4× suggested and ≥ 4 KiB wasted) |
+| Q003 | info | Active/queued instance with no connected async inputs |
+| Q004 | error | ComQueue's own message queue dropped messages (telemetry) |
+| B000 | info | Pool configuration notes (unresolved phase code etc.) |
+| B001 | error | No bin large enough for a client's request |
+| B002 | warning | Bins not sorted by size (smaller requests take large buffers) |
+| B003 | warning/info | Estimated buffers in flight exceed the bin's count |
+| B004 | info | Bins much larger than any request |
+| B005 | info | Client's allocation size unknown |
+| B006 | error | `NoBuffs` / `EmptyBuffs` > 0 in telemetry |
+| B007 | warning | `HiBuffs` ≥ 90 % of the pool |
+| B008 | info | Telemetry shows the pool can shrink |
+| B009 | error | More bins than `BUFFERMGR_MAX_NUM_BINS` |
+| C000 | info | ComQueue configuration notes |
+| C001 | warning | Entry shallower than one burst × `burst_cycles` |
+| C002 | error | Connected input with no configured depth |
+| C003 | info | Depth configured for an unconnected input |
+| C004 | info | Entry far deeper than needed |
+| C005 | warning | Telemetry depth high-water close to the configured depth |
+| C006 | error | Managed/ingress drops in telemetry |
+| T001 | error/info | `CMD_DISPATCHER_DISPATCH_TABLE_SIZE` < number of opcodes (info when far oversized) |
+| T002 | warning | `CMD_DISPATCHER_SEQUENCER_TABLE_SIZE` < command sources |
+| T003 | error/warning/info | TlmChan hash buckets < channels (info when far oversized); warning when `TLMCHAN_MAX_ENTRIES_PER_RUN` defers channels |
+| T004 | error/info | `PRMDB_NUM_DB_ENTRIES` < parameters (info when far oversized) |
+| T005 | error | `FW_*_BUFFER_MAX_SIZE` smaller than the largest command, event, channel or parameter payload |
+| R001 | warning | Rate-monotonic violation (a faster rate group has lower priority) |
+| R002 | error | `RgCycleSlips` > 0 |
+| R003 | warning/error | `RgMaxTime` ≥ 80 % of the period, error when it exceeds the period (needs `--base-rate-hz`) |
+
+## Limitations
+
+- F´ v4.x only. Phase code and deployment C++ are read by pattern matching, not compiled. Unusual constructs come out as
+  "unknown".
+- Burst sizes are heuristics. Real worst cases depend on timing that static analysis can't see; use telemetry and hints.
+- Generic components don't report queue high-water marks in standard telemetry, so their queue checks stay static.
+
+## Development
+
+```bash
+pip install -e . pytest
+```
+
+```bash
+pytest
+```
+
+```bash
+FPRIME_ROOT=/path/to/fprime pytest tests/test_fprime_ref.py
+```
+
+The last command runs the integration test against upstream `Ref`.
+
+Third-party JavaScript (Cytoscape.js, fcose, cose-base, layout-base; MIT) is vendored in
+`src/fprime_sizer/report/static/`. See `THIRD_PARTY_LICENSES.txt` there.

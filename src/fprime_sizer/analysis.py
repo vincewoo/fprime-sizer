@@ -1,0 +1,598 @@
+"""Sizing analysis: estimates, suggestions and findings for a deployment.
+
+Every estimate is a model, not a measurement. The ``basis`` text of each
+item says how it was computed so a developer can judge it. Runtime telemetry
+(GDS logs) can replace or tighten the static estimates where F´ reports them.
+"""
+
+from __future__ import annotations
+
+import math
+from collections import defaultdict
+from dataclasses import dataclass, field
+from typing import Any, Optional
+
+from . import knowledge
+from .hints import Options
+from .model import Deployment, Finding, Instance, SizingItem
+from .telemetry import Telemetry
+
+QUEUE_MSG_OVERHEAD = 8  # per-message bookkeeping in Os::Queue implementations (approx.)
+BUFFER_STRUCT_OVERHEAD = 40  # sizeof(AllocatedBuffer) per BufferManager buffer (approx.)
+FW_BUFFER_SIZE = 32  # sizeof(Fw::Buffer) stored by ComQueue buffer queues (approx.)
+COM_ENTRY_OVERHEAD = 16  # Fw::ComBuffer object overhead beyond its data (approx.)
+TLM_ENTRY_OVERHEAD = 24  # TlmChan bucket bookkeeping (id, time, flags) beyond the TlmBuffer
+WASTE_THRESHOLD = 4096  # bytes: below this, oversizing is not worth reporting
+
+# Components whose input buffer is consumed (copied/stored) rather than passed on.
+BUFFER_CONSUMERS = {
+    "Svc.FrameAccumulator", "Svc.ComAggregator", "Svc.FileUplink", "Svc.DpWriter", "Svc.CmdDispatcher",
+    "Svc.Ccsds.TmFramer", "Svc.BufferLogger", "Svc.ComLogger",
+}
+
+
+def nice(n: float) -> int:
+    """Round a count up to a value a person would write."""
+    n = max(1, math.ceil(n - 1e-9))
+    for limit, step in ((10, 1), (50, 5), (200, 10), (1000, 50)):
+        if n <= limit:
+            return int(math.ceil(n / step) * step)
+    return int(math.ceil(n / 100) * 100)
+
+
+def round_bytes(n: float, step: int = 64) -> int:
+    return int(math.ceil(n / step) * step)
+
+
+@dataclass
+class Result:
+    deployment: Deployment
+    options: Options
+    items: list[SizingItem] = field(default_factory=list)
+    findings: list[Finding] = field(default_factory=list)
+    memory: list[dict[str, Any]] = field(default_factory=list)
+    queue_models: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    telemetry: Optional[Telemetry] = None
+
+    def counts(self) -> dict[str, int]:
+        c = {"error": 0, "warning": 0, "info": 0}
+        for f in self.findings:
+            c[f.severity] = c.get(f.severity, 0) + 1
+        return c
+
+
+class _Analyzer:
+    def __init__(self, dep: Deployment, opts: Options, tel: Optional[Telemetry]):
+        self.dep = dep
+        self.opts = opts
+        self.tel = tel if tel else None
+        self.r = Result(dep, opts, telemetry=self.tel)
+
+    # ------------------------------------------------------------------ helpers
+    def find(self, rule: str, severity: str, category: str, target: str, title: str, message: str, **kw: Any) -> None:
+        if rule in self.opts.ignore_rules or target in self.opts.ignore_targets:
+            return
+        self.r.findings.append(Finding(rule, severity, category, target, title, message, **kw))
+
+    def item(self, **kw: Any) -> SizingItem:
+        it = SizingItem(**kw)
+        self.r.items.append(it)
+        return it
+
+    def mem(self, group: str, category: str, target: str, nbytes: Optional[int], suggested: Optional[int] = None) -> None:
+        if nbytes:
+            self.r.memory.append({"group": group, "category": category, "target": target, "bytes": int(nbytes), "suggested": suggested})
+
+    def const(self, name: str, default: Optional[int] = None) -> Optional[int]:
+        return self.dep.constants.get(name, self.dep.config.get(name, default))
+
+    def group_of(self, name: str) -> str:
+        i = self.dep.instances.get(name)
+        return i.group if i else ""
+
+    # ------------------------------------------------------------------ run
+    def run(self) -> Result:
+        self.queues()
+        self.stacks()
+        self.buffer_pools()
+        self.comqueues()
+        self.tables()
+        self.rate_groups()
+        self.misc_memory()
+        order = {"error": 0, "warning": 1, "info": 2}
+        self.r.findings.sort(key=lambda f: (order.get(f.severity, 3), f.category, f.target, f.rule))
+        return self.r
+
+    # ------------------------------------------------------------------ queues
+    def port_burst(self, inst: Instance, port) -> tuple[int, str]:
+        key = f"{inst.name}.{port.name}"
+        if key in self.opts.burst:
+            return self.opts.burst[key], "hint file"
+        if port.kind == "command":
+            return 1, "one async command at a time from the command dispatcher"
+        if port.kind == "internal":
+            return 1, "internal port, assumed 1 pending"
+        conns = self.dep.connections_into(inst.name, port.name)
+        if not conns:
+            return 0, "not connected"
+        n = len(conns)
+        ptype = port.port_type
+        if ptype == "Svc.Ping":
+            return n, f"health pings: one per connected pinger ({n})"
+        if ptype == "Fw.CmdResponse":
+            sources = len(self.dep.connections_into(inst.name, "seqCmdBuff")) or n
+            return max(1, sources), f"one response per outstanding command; {sources} command sources"
+        if inst.component == "Svc.ComQueue" and port.name == "comPacketQueueIn":
+            total, parts = 0, []
+            for c in conns:
+                b, why = self.com_source_burst(c.src)
+                total += b
+                parts.append(f"{c.src.split('.')[-1]}: {b} ({why})")
+            return total, "; ".join(parts)
+        if ptype == "Svc.Sched":
+            return n, f"{n} scheduler call(s) per cycle"
+        return n, f"one message per connected caller ({n})"
+
+    def com_source_burst(self, src: str) -> tuple[int, str]:
+        s = self.dep.instances.get(src)
+        comp = s.component if s else ""
+        if comp == "Svc.TlmChan":
+            return knowledge.tlmchan_packets_per_run(self.dep)
+        if comp == "Svc.TlmPacketizer":
+            return knowledge.tlmpacketizer_packets_per_run(self.dep)
+        if comp == "Svc.EventManager":
+            return self.opts.event_burst, f"event burst assumption ({self.opts.event_burst}, set event_burst in hints)"
+        return 1, "one buffer at a time"
+
+    def queues(self) -> None:
+        for inst in self.dep.instances.values():
+            if not inst.has_queue or inst.queue_size is None:
+                continue
+            contribs = []
+            need = 0
+            assert_short = False
+            for p in inst.async_ports:
+                n, why = self.port_burst(inst, p)
+                contribs.append({"port": p.name, "type": p.port_type, "queue_full": p.queue_full, "burst": n, "basis": why, "msg_size": p.msg_size})
+                need += n
+            self.r.queue_models[inst.name] = contribs
+            connected_async = any(c["burst"] > 0 and c["port"] not in ("(async commands)",) and c["type"] != "internal" for c in contribs)
+            need = max(need, 1)
+            sugg = nice(need * self.opts.margin)
+            msg = inst.msg_size or 0
+            per = msg + QUEUE_MSG_OVERHEAD
+            cur_mem = inst.queue_size * per
+            sug_mem = sugg * per
+            status = "ok"
+            if inst.queue_size < need:
+                status = "low"
+                assert_short = any(c["queue_full"] == "assert" and c["burst"] > 0 for c in contribs)
+            elif inst.queue_size >= 4 * sugg and cur_mem - sug_mem >= WASTE_THRESHOLD:
+                status = "high"
+            basis = " + ".join(f"{c['port']}={c['burst']}" for c in contribs if c["burst"]) or "no async inputs"
+            self.item(
+                category="queue", target=inst.name, label=f"{inst.name} message queue", current=inst.queue_size,
+                needed=need, suggested=sugg, unit="msgs", basis=basis, status=status,
+                memory_current=cur_mem, memory_suggested=sug_mem, group=inst.group,
+                extra={"msg_size": msg, "component": inst.component, "kind": inst.kind},
+            )
+            self.mem(inst.group, "queues", inst.name, cur_mem, sug_mem)
+            if status == "low":
+                sev = "error" if assert_short and need >= 1.5 * inst.queue_size else "warning"
+                full = ", ".join(sorted({c["queue_full"] for c in contribs if c["burst"]}))
+                self.find(
+                    "Q001", sev, "queue", inst.name, "Queue smaller than worst-case burst",
+                    f"{inst.name} can receive about {need} messages at once but its queue holds {inst.queue_size}. "
+                    f"On overflow its ports {full} (assert = FW_ASSERT, drop/hook = lost message).",
+                    current=inst.queue_size, suggested=sugg, unit="msgs",
+                    rationale=f"Burst model: {basis}; × margin {self.opts.margin}",
+                )
+            elif status == "high":
+                self.find(
+                    "Q002", "info", "queue", inst.name, "Queue much larger than needed",
+                    f"{inst.name} queue holds {inst.queue_size} messages of ~{msg} B but the burst model needs {need}. "
+                    f"Shrinking it would save ~{_kb(cur_mem - sug_mem)}.",
+                    current=inst.queue_size, suggested=sugg, unit="msgs", rationale=f"Burst model: {basis}",
+                )
+            if not connected_async and inst.n_async_commands == 0 and not any(p.kind == "internal" for p in inst.async_ports):
+                self.find(
+                    "Q003", "info", "queue", inst.name, "Queue with no connected async inputs",
+                    f"{inst.name} is {inst.kind} but no async input port is connected; its queue and thread may be unnecessary.",
+                    current=inst.queue_size,
+                )
+        # ComQueue's own message queue: ingress drops in telemetry
+        if self.tel:
+            for cq in self.dep.by_component("Svc.ComQueue"):
+                for ch in ("comIngressDropped", "buffIngressDropped"):
+                    v = self.tel.max_scalar(cq.name, ch)
+                    if v:
+                        self.find(
+                            "Q004", "error", "queue", cq.name, "Messages dropped at ComQueue's message queue",
+                            f"Telemetry {cq.name}.{ch} reached {v}: its message queue (size {cq.queue_size}) overflowed before packets reached the priority queues.",
+                            current=cq.queue_size, suggested=nice((cq.queue_size or 1) * 2), unit="msgs", evidence="telemetry",
+                            rationale="Ingress drops mean the async queue was full; increase the instance queue size or the ComQueue priority.",
+                        )
+
+    def stacks(self) -> None:
+        for inst in self.dep.instances.values():
+            if inst.kind == "active" and inst.stack_size:
+                self.mem(inst.group, "stacks", inst.name, inst.stack_size)
+
+    # ------------------------------------------------------------------ buffers
+    def allocation_request(self, client: str) -> tuple[Optional[int], str]:
+        if client in self.opts.alloc:
+            return self.opts.alloc[client], "hint file"
+        inst = self.dep.instances.get(client)
+        if inst is None:
+            return None, "unknown instance"
+        fn = knowledge.ALLOCATION_SIZE.get(inst.component)
+        if fn:
+            return fn(self.dep, inst)
+        reason = knowledge.UNKNOWN_ALLOCATION_REASON.get(inst.component, f"no allocation model for {inst.component}; add it to [alloc] in a hints file")
+        return None, reason
+
+    def buffers_held(self, allocator: str, pool: str) -> tuple[int, list[str]]:
+        """Upper bound of buffers from one allocator in flight at once (queues along its path)."""
+        held, path = 1, [f"{allocator.split('.')[-1]} 1"]
+        visited = {allocator}
+        frontier = [(c, 0) for c in self.dep.connections_from(allocator) if _forward(c) and c.dst != pool]
+        while frontier:
+            c, depth = frontier.pop(0)
+            node = self.dep.instances.get(c.dst)
+            if node is None or c.dst in visited or node.component == "Svc.BufferManager" or depth > 6:
+                continue
+            visited.add(c.dst)
+            if c.dst_kind == "async" and node.queue_size:
+                held += node.queue_size
+                path.append(f"{node.short} queue {node.queue_size}")
+            if node.component == "Svc.BufferAccumulator":
+                n = node.settings.get("resolved_args", {})
+                for args in node.settings.get("calls", {}).get("allocateQueue", []):
+                    if len(args) > 2 and args[2] in n:
+                        held += n[args[2]]
+                        path.append(f"{node.short} accumulate queue {n[args[2]]}")
+            if node.component == "Svc.ComQueue" and c.dst_port == "bufferQueueIn":
+                for cq in self.dep.comqueues:
+                    if cq.instance == node.name:
+                        for e in cq.entries:
+                            if e.port == "bufferQueueIn" and e.port_index == (c.dst_index or 0) and e.depth:
+                                held += e.depth
+                                path.append(f"{node.short} buffer queue {e.depth}")
+            if node.component in BUFFER_CONSUMERS:
+                continue
+            for nc in self.dep.connections_from(c.dst):
+                if _forward(nc) and nc.dst not in visited and nc.dst != pool:
+                    frontier.append((nc, depth + 1))
+        return held, path
+
+    def buffer_pools(self) -> None:
+        max_bins = self.const("BUFFERMGR_MAX_NUM_BINS")
+        for pool in self.dep.pools:
+            g = self.group_of(pool.instance)
+            bins = pool.bins
+            sizes = [b.size for b in bins]
+            total_mem = sum((b.size or 0) * (b.count or 0) + BUFFER_STRUCT_OVERHEAD * (b.count or 0) for b in bins)
+            for n in pool.notes:
+                self.find("B000", "info", "buffer", pool.instance, "Buffer bins not fully understood", n)
+            if max_bins is not None and len(bins) > max_bins:
+                self.find("B009", "error", "buffer", pool.instance, "More bins than BUFFERMGR_MAX_NUM_BINS",
+                          f"{len(bins)} bins configured, BUFFERMGR_MAX_NUM_BINS is {max_bins}.", current=len(bins), suggested=max_bins)
+            known = [s for s in sizes if s is not None]
+            if known != sorted(known):
+                self.find("B002", "warning", "buffer", pool.instance, "Bins not in ascending size order",
+                          "BufferManager hands out the first free buffer that fits, scanning bins in order, so small requests will "
+                          "consume large buffers. Order bins from smallest to largest.",
+                          current=" / ".join(str(s) for s in sizes))
+            requests: dict[str, tuple[Optional[int], str]] = {a: self.allocation_request(a) for a in pool.allocators}
+            held: dict[str, tuple[int, list[str]]] = {a: self.buffers_held(a, pool.instance) for a in pool.allocators}
+            too_big: list[tuple[str, int, str]] = []
+            for a, (req, why) in requests.items():
+                if req is None:
+                    total_bufs = sum(b.count or 0 for b in bins)
+                    if held[a][0] > total_bufs:
+                        self.find("B003", "info", "buffer", pool.instance, "Client may exhaust the pool (worst case)",
+                                  f"{a} can hold up to ~{held[a][0]} buffers in flight ({', '.join(held[a][1])}) and {pool.instance} "
+                                  f"has {total_bufs}. This bound assumes every queue on the path fills with these buffers.",
+                                  current=total_bufs, suggested=nice(held[a][0] * self.opts.margin), unit="buffers")
+                    self.find("B005", "info", "buffer", pool.instance, "Allocation size unknown",
+                              f"{a} allocates from {pool.instance} but its request size is not modelled ({why}). "
+                              f"The largest bin ({max(known) if known else '?'} B) caps the size it can get.")
+                    continue
+                fits = sum(b.count or 0 for b in bins if b.size is not None and b.size >= req)
+                if fits == 0:
+                    too_big.append((a, req, why))
+                elif held[a][0] > fits:
+                    self.find("B003", "warning", "buffer", pool.instance, "Client may exhaust buffers that fit it",
+                              f"{a} can hold up to ~{held[a][0]} buffers in flight ({', '.join(held[a][1])}) but only {fits} "
+                              f"buffers ≥ {req} B exist in {pool.instance}.",
+                              current=fits, suggested=nice(held[a][0] * self.opts.margin), unit="buffers",
+                              rationale="Worst-case: every queue on the buffer's path is full of this client's buffers.")
+            if too_big:
+                biggest = max(r for _, r, _ in too_big)
+                who = ", ".join(f"{a} ({r} B)" for a, r, _ in too_big)
+                self.find("B001", "error", "buffer", pool.instance, "No bin large enough for a client",
+                          f"The largest bin in {pool.instance} is {max(known) if known else 0} B but {who} request more: "
+                          f"these allocations will fail (NoBuffs).",
+                          current=max(known) if known else 0, suggested=round_bytes(biggest), unit="B",
+                          rationale="; ".join(f"{a.split('.')[-1]}: {w}" for a, _, w in too_big))
+            # Telemetry
+            tel_hi = tel_no = tel_empty = None
+            if self.tel:
+                tel_hi = self.tel.max_scalar(pool.instance, "HiBuffs")
+                tel_no = self.tel.max_scalar(pool.instance, "NoBuffs")
+                tel_empty = self.tel.max_scalar(pool.instance, "EmptyBuffs")
+            total = sum(b.count or 0 for b in bins)
+            static_need = sum(h for h, _ in held.values()) if held else None
+            all_known = bool(requests) and all(r is not None for r, _ in requests.values())
+            max_req = max((r for r, _ in requests.values() if r is not None), default=None)
+            needed: Optional[float] = static_need
+            evidence = "static"
+            if tel_hi is not None:
+                needed = float(tel_hi)
+                evidence = "telemetry"
+            sugg_count = nice(needed * self.opts.margin) if needed else None
+            sugg_size = round_bytes(max_req) if (all_known and max_req) else None
+            sugg_mem = (sugg_count * (sugg_size + BUFFER_STRUCT_OVERHEAD)) if (sugg_count and sugg_size) else None
+            status = "ok"
+            if any(f.rule in ("B001", "B003") and f.target == pool.instance for f in self.r.findings):
+                status = "low"
+            if tel_no or tel_empty:
+                status = "low"
+            elif sugg_mem is not None and total_mem - sugg_mem >= WASTE_THRESHOLD and (evidence == "telemetry" or (sizes and max(known) > 2 * sugg_size)):
+                status = "high"
+            basis = (f"telemetry HiBuffs max {tel_hi}" if tel_hi is not None else
+                     ("in-flight bound: " + "; ".join(f"{a.split('.')[-1]}: {' + '.join(h[1])}" for a, h in held.items())) if held else "no allocators connected")
+            self.item(
+                category="buffer-pool", target=pool.instance, label=f"{pool.instance} buffers", current=total,
+                needed=needed, suggested=sugg_count, unit="buffers", basis=basis, status=status,
+                memory_current=total_mem, memory_suggested=sugg_mem, observed=tel_hi, group=g,
+                extra={
+                    "bins": [{"size": b.size, "count": b.count, "size_expr": b.size_expr, "count_expr": b.count_expr} for b in bins],
+                    "requests": {a: {"size": r, "basis": w, "held": held[a][0], "path": held[a][1]} for a, (r, w) in requests.items()},
+                    "returners": pool.returners, "suggested_bin_size": sugg_size,
+                },
+            )
+            self.mem(g, "buffer pools", pool.instance, total_mem, sugg_mem)
+            for i, b in enumerate(bins):
+                used_by = [a for a, (r, _) in requests.items() if r is not None and b.size is not None and r <= b.size]
+                self.item(category="buffer-bin", target=pool.instance, label=f"bin {i}: {b.size} B × {b.count}",
+                          current=b.count, needed=None, suggested=None, unit="buffers",
+                          basis=f"fits requests of {', '.join(x.split('.')[-1] for x in used_by) or 'no known client'}",
+                          memory_current=(b.size or 0) * (b.count or 0), group=g, extra={"size": b.size, "index": i})
+            if all_known and max_req and known:
+                oversized = [(i, b) for i, b in enumerate(bins) if b.size and b.size > 2 * max(max_req, 1) and b.size >= round_bytes(max_req) * 2]
+                if oversized:
+                    waste = sum((b.size - round_bytes(max_req)) * (b.count or 0) for _, b in oversized)
+                    if waste >= WASTE_THRESHOLD:
+                        self.find("B004", "info", "buffer", pool.instance, "Bins much larger than any request",
+                                  f"The largest request from {', '.join(a.split('.')[-1] for a in requests)} is {max_req} B, but "
+                                  + ", ".join(f"bin {i} holds {b.count} × {b.size} B" for i, b in oversized)
+                                  + f". Sizing those bins to {round_bytes(max_req)} B would save ~{_kb(waste)}.",
+                                  current=max(known), suggested=round_bytes(max_req), unit="B",
+                                  rationale="; ".join(f"{a.split('.')[-1]}: {w}" for a, (_, w) in requests.items()))
+            if tel_no:
+                cause = (" Some clients request more than the largest bin (see B001), so these failures are about size, not count."
+                         if too_big else " Add buffers to the bins its clients use.")
+                self.find("B006", "error", "buffer", pool.instance, "Allocation failures observed",
+                          f"Telemetry {pool.instance}.NoBuffs reached {tel_no}: requests found no free buffer large enough." + cause,
+                          current=total, suggested=None if too_big else max(total + 1, sugg_count or 0), unit="buffers", evidence="telemetry")
+            if tel_empty:
+                self.find("B006", "error", "buffer", pool.instance, "Empty-buffer requests observed",
+                          f"Telemetry {pool.instance}.EmptyBuffs reached {tel_empty}.", evidence="telemetry")
+            if tel_hi is not None and total:
+                if tel_hi >= 0.9 * total:
+                    self.find("B007", "warning", "buffer", pool.instance, "Buffer pool nearly exhausted",
+                              f"High-water mark {tel_hi} of {total} buffers ({100 * tel_hi / total:.0f}%).",
+                              current=total, suggested=sugg_count, unit="buffers", evidence="telemetry")
+                elif sugg_count is not None and sugg_count <= total / 2 and status == "high":
+                    self.find("B008", "info", "buffer", pool.instance, "Buffer pool larger than observed use",
+                              f"High-water mark {tel_hi} of {total} buffers. {sugg_count} buffers (margin {self.opts.margin}) would do"
+                              + (f", saving ~{_kb(total_mem - sugg_mem)}." if sugg_mem else "."),
+                              current=total, suggested=sugg_count, unit="buffers", evidence="telemetry")
+
+    # ------------------------------------------------------------------ ComQueue
+    def comqueues(self) -> None:
+        com = self.const("FW_COM_BUFFER_MAX_SIZE", 512) or 512
+        for cq in self.dep.comqueues:
+            g = self.group_of(cq.instance)
+            for n in cq.notes:
+                self.find("C000", "info", "comqueue", cq.instance, "ComQueue table not fully understood", n)
+            depth_tel = self.tel.get(cq.instance, "comQueueDepth") if self.tel else None
+            bdepth_tel = self.tel.get(cq.instance, "buffQueueDepth") if self.tel else None
+            managed = (self.tel.get(cq.instance, "comManagedDropped"), self.tel.get(cq.instance, "buffManagedDropped")) if self.tel else (None, None)
+            for e in cq.entries:
+                label = f"{cq.instance} {e.port}[{e.port_index}]"
+                srcs = ", ".join(s.split(".")[-1] for s in e.sources) or "unconnected"
+                is_buf = e.port == "bufferQueueIn"
+                entry_size = FW_BUFFER_SIZE if is_buf else com + COM_ENTRY_OVERHEAD
+                if e.sources and not e.depth:
+                    self.find("C002", "error", "comqueue", cq.instance, "Connected ComQueue port has no depth",
+                              f"{label} (from {srcs}) has depth {e.depth or 0} in the QueueConfigurationTable; everything sent to it is dropped.",
+                              current=e.depth or 0)
+                if not e.sources and e.depth:
+                    self.find("C003", "info", "comqueue", cq.instance, "Depth configured for an unconnected port",
+                              f"{label} has depth {e.depth} but nothing is connected; it reserves ~{_kb(e.depth * entry_size)}.")
+                burst, why = (0, "unconnected")
+                for s in e.sources:
+                    b, w = self.com_source_burst(s) if not is_buf else (1, "one file packet in flight (FileDownlink waits for return)")
+                    burst += b
+                    why = w
+                cycles = self.opts.burst_cycles
+                static_need = burst * cycles if burst else None
+                observed = None
+                arr = bdepth_tel if is_buf else depth_tel
+                if arr is not None and isinstance(arr.max, list) and e.port_index < len(arr.max):
+                    observed = arr.max[e.port_index]
+                needed = max([v for v in (static_need, observed) if v is not None], default=None)
+                sugg = nice(needed * self.opts.margin) if needed else None
+                status = "ok"
+                if e.depth is not None and needed is not None and e.depth < needed:
+                    status = "low"
+                elif sugg and e.depth and e.depth >= 4 * sugg and (e.depth - sugg) * entry_size >= WASTE_THRESHOLD:
+                    status = "high"
+                basis = f"{srcs}: {why}; × {cycles} cycles of backlog" if static_need else why
+                if observed is not None:
+                    basis += f"; telemetry max depth {observed}"
+                self.item(category="comqueue", target=cq.instance, label=label, current=e.depth, needed=needed, suggested=sugg,
+                          unit="entries", basis=basis, status=status, memory_current=(e.depth or 0) * entry_size,
+                          memory_suggested=(sugg * entry_size if sugg else None), observed=observed, group=g,
+                          extra={"priority": e.priority, "sources": e.sources, "entry_size": entry_size, "index": e.index})
+                self.mem(g, "com queues", f"{cq.instance}[{e.index}]", (e.depth or 0) * entry_size, sugg * entry_size if sugg else None)
+                if status == "low":
+                    self.find("C001", "warning", "comqueue", cq.instance, "ComQueue entry shallower than expected burst",
+                              f"{label} (from {srcs}) has depth {e.depth}; expected backlog is ~{needed:g}.",
+                              current=e.depth, suggested=sugg, unit="entries", rationale=basis,
+                              evidence="telemetry" if observed is not None and observed >= (static_need or 0) else "static")
+                elif status == "high":
+                    self.find("C004", "info", "comqueue", cq.instance, "ComQueue entry much deeper than needed",
+                              f"{label} (from {srcs}) has depth {e.depth} × ~{entry_size} B; ~{needed:g} expected. "
+                              f"Depth {sugg} would save ~{_kb((e.depth - sugg) * entry_size)}.",
+                              current=e.depth, suggested=sugg, unit="entries", rationale=basis)
+                if observed is not None and e.depth and observed >= 0.9 * e.depth:
+                    self.find("C005", "warning", "comqueue", cq.instance, "ComQueue entry nearly full in telemetry",
+                              f"{label} reached depth {observed} of {e.depth}.", current=e.depth, suggested=sugg, evidence="telemetry")
+                drops = managed[1 if is_buf else 0]
+                if drops is not None and isinstance(drops.max, list) and e.port_index < len(drops.max) and drops.max[e.port_index]:
+                    self.find("C006", "error", "comqueue", cq.instance, "ComQueue entry overflowed",
+                              f"{label} dropped {drops.max[e.port_index]} item(s) (telemetry {'buff' if is_buf else 'com'}ManagedDropped).",
+                              current=e.depth, suggested=sugg, evidence="telemetry")
+
+    # ------------------------------------------------------------------ tables
+    def table(self, key: str, needed: int, what: str, owner_present: bool, low_sev: str, rule: str, oversize_rule: Optional[str] = None,
+              entry_bytes: int = 0, copies: int = 1) -> None:
+        cur = self.dep.config.get(key)
+        if not owner_present or cur is None:
+            return
+        sugg = nice(max(needed, 1) * self.opts.margin)
+        status = "ok"
+        if cur < needed:
+            status = "low"
+        elif entry_bytes and cur >= 1.5 * sugg and (cur - sugg) * entry_bytes * copies >= 4 * WASTE_THRESHOLD:
+            status = "high"
+        elif cur >= 3 * sugg and cur - sugg >= 20:
+            status = "high"
+        self.item(category="table", target=key, label=key, current=cur, needed=needed, suggested=sugg, unit="entries", basis=what,
+                  status=status, memory_current=cur * entry_bytes * copies if entry_bytes else None,
+                  memory_suggested=sugg * entry_bytes * copies if entry_bytes else None, group="config",
+                  extra={"source": self.dep.config_sources.get(key, "")})
+        if status == "low":
+            self.find(rule, low_sev, "table", key, f"{key} too small", f"{key} = {cur}, but the deployment has {needed} ({what}).",
+                      current=cur, suggested=sugg, unit="entries", rationale=what)
+        elif status == "high" and oversize_rule:
+            saving = f" Saves ~{_kb((cur - sugg) * entry_bytes * copies)}." if entry_bytes else ""
+            self.find(oversize_rule, "info", "table", key, f"{key} much larger than needed",
+                      f"{key} = {cur} for {needed} ({what}).{saving}", current=cur, suggested=sugg, unit="entries", rationale=what)
+
+    def tables(self) -> None:
+        insts = self.dep.instances.values()
+        opcodes = sum(i.n_commands for i in insts)
+        channels = sum(i.n_channels for i in insts)
+        params = sum(i.n_params for i in insts)
+        has = lambda comp: bool(self.dep.by_component(comp))  # noqa: E731
+        self.table("CMD_DISPATCHER_DISPATCH_TABLE_SIZE", opcodes, f"{opcodes} command opcodes", has("Svc.CommandDispatcher"), "error", "T001", "T001")
+        sources = sum(len(self.dep.connections_into(c.name, "seqCmdBuff")) for c in self.dep.by_component("Svc.CommandDispatcher"))
+        self.table("CMD_DISPATCHER_SEQUENCER_TABLE_SIZE", sources, f"{sources} command sources on seqCmdBuff", has("Svc.CommandDispatcher"), "warning", "T002")
+        tlm_entry = (self.const("FW_TLM_BUFFER_MAX_SIZE", 0) or 0) + TLM_ENTRY_OVERHEAD
+        self.table("TLMCHAN_HASH_BUCKETS", channels, f"{channels} telemetry channels", has("Svc.TlmChan"), "error", "T003", "T003",
+                   entry_bytes=tlm_entry, copies=2)
+        per_run = self.dep.config.get("TLMCHAN_MAX_ENTRIES_PER_RUN")
+        if has("Svc.TlmChan") and per_run is not None and per_run < channels:
+            self.find("T003", "warning", "table", "TLMCHAN_MAX_ENTRIES_PER_RUN", "TlmChan may defer channels",
+                      f"TLMCHAN_MAX_ENTRIES_PER_RUN = {per_run} < {channels} channels: when everything updates, extra samples are dropped each run.",
+                      current=per_run, suggested=channels)
+        self.table("PRMDB_NUM_DB_ENTRIES", params, f"{params} parameters", has("Svc.PrmDb"), "error", "T004", "T004",
+                   entry_bytes=(self.const("FW_PARAM_BUFFER_MAX_SIZE", 0) or 0) + 8)
+        # Framework buffer maxima vs largest serialized payloads
+        checks = [
+            ("FW_CMD_ARG_BUFFER_MAX_SIZE", "max_command_args", "command arguments"),
+            ("FW_LOG_BUFFER_MAX_SIZE", "max_event_args", "event arguments"),
+            ("FW_TLM_BUFFER_MAX_SIZE", "max_channel_size", "telemetry channel value"),
+            ("FW_PARAM_BUFFER_MAX_SIZE", "max_param_size", "parameter value"),
+        ]
+        for key, attr, what in checks:
+            cap = self.dep.constants.get(key)
+            if cap is None:
+                continue
+            biggest = max(insts, key=lambda i: getattr(i, attr), default=None)
+            need = getattr(biggest, attr) if biggest else 0
+            self.item(category="table", target=key, label=key, current=cap, needed=need, suggested=None, unit="B",
+                      basis=f"largest serialized {what}: {need} B ({biggest.name if biggest and need else '-'})",
+                      status="low" if need > cap else "ok", group="config")
+            if need > cap:
+                self.find("T005", "error", "table", key, f"{key} smaller than a {what}",
+                          f"{biggest.name} has {what} of {need} B but {key} is {cap} B.", current=cap, suggested=need, unit="B")
+
+    # ------------------------------------------------------------------ rate groups
+    def rate_groups(self) -> None:
+        base = self.opts.base_rate_hz
+        self.dep.base_rate_hz = base if base else 1.0
+        self.dep.base_rate_assumed = not base
+        for rg in self.dep.rate_groups:
+            if rg.divider:
+                rg.rate_hz = self.dep.base_rate_hz / rg.divider
+        active = [rg for rg in self.dep.rate_groups if rg.component == "Svc.ActiveRateGroup" and rg.rate_hz and rg.priority is not None]
+        for a in active:
+            slower = [b for b in active if a.rate_hz > b.rate_hz and a.priority < b.priority]
+            if slower:
+                top = max(b.priority for b in slower)
+                names = ", ".join(f"{b.instance} ({_hz(b.rate_hz)}, priority {b.priority})" for b in slower)
+                self.find("R001", "warning", "rategroup", a.instance, "Rate-monotonic priority violation",
+                          f"{a.instance} runs at {_hz(a.rate_hz)} with priority {a.priority}, below slower rate group(s) {names}. "
+                          f"Faster rate groups should have higher priority.",
+                          current=a.priority, suggested=top + 1)
+        if not self.tel:
+            return
+        for rg in self.dep.rate_groups:
+            slips = self.tel.max_scalar(rg.instance, "RgCycleSlips")
+            maxt = self.tel.max_scalar(rg.instance, "RgMaxTime")
+            if slips:
+                self.find("R002", "error", "rategroup", rg.instance, "Rate group cycle slips observed",
+                          f"Telemetry {rg.instance}.RgCycleSlips reached {slips}: members did not finish before the next cycle.",
+                          evidence="telemetry")
+            if maxt is not None and rg.rate_hz:
+                period_us = 1e6 / rg.rate_hz
+                if maxt >= 0.8 * period_us:
+                    sev = "warning" if maxt < period_us else "error"
+                    self.find("R003", sev, "rategroup", rg.instance, "Rate group close to overrunning",
+                              f"RgMaxTime {maxt} µs is {100 * maxt / period_us:.0f}% of the {period_us:.0f} µs period"
+                              + (" (period assumes a 1 Hz driver tick; pass --base-rate-hz)" if self.dep.base_rate_assumed else "") + ".",
+                              evidence="telemetry")
+
+    # ------------------------------------------------------------------ other memory
+    def misc_memory(self) -> None:
+        for inst in self.dep.by_component("Svc.FrameAccumulator"):
+            for args in inst.settings.get("calls", {}).get("configure", []):
+                if len(args) > 3 and args[3] in inst.settings.get("resolved_args", {}):
+                    self.mem(inst.group, "frame buffers", inst.name, inst.settings["resolved_args"][args[3]])
+        buckets = self.dep.config.get("TLMCHAN_HASH_BUCKETS")
+        for inst in self.dep.by_component("Svc.TlmChan"):
+            if buckets:
+                per = (self.const("FW_TLM_BUFFER_MAX_SIZE", 0) or 0) + TLM_ENTRY_OVERHEAD
+                self.mem(inst.group, "telemetry store", inst.name, 2 * buckets * per)
+
+
+def _forward(c) -> bool:
+    """A buffer-carrying connection that moves buffers downstream (not a return/deallocate path)."""
+    name = c.src_port.lower()
+    return c.carries_buffer and not any(k in name for k in ("return", "dealloc", "deallocate"))
+
+
+def _kb(n: float) -> str:
+    return f"{n / 1024:.1f} KiB" if n < 1024 * 1024 else f"{n / 1024 / 1024:.2f} MiB"
+
+
+def _hz(r: float) -> str:
+    return f"{r:g} Hz"
+
+
+def analyze(dep: Deployment, opts: Optional[Options] = None, tel: Optional[Telemetry] = None) -> Result:
+    return _Analyzer(dep, opts or Options(), tel).run()
+
+
+def memory_summary(result: Result) -> dict[str, Any]:
+    by_cat: dict[str, int] = defaultdict(int)
+    by_group: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+    for m in result.memory:
+        by_cat[m["category"]] += m["bytes"]
+        by_group[m["group"]][m["category"]] += m["bytes"]
+    return {"total": sum(by_cat.values()), "by_category": dict(by_cat), "by_group": {g: dict(v) for g, v in by_group.items()}}
