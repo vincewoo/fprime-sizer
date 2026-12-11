@@ -10,6 +10,13 @@ from .. import __version__
 from ..analysis import Result, memory_summary
 
 
+def profile(dep) -> str:
+    """"baremetal" for passive-only designs (at most one queued/active component, no ComQueue); else "standard"."""
+    queued = sum(1 for i in dep.instances.values() if i.has_queue)
+    has_comqueue = any(i.component == "Svc.ComQueue" for i in dep.instances.values())
+    return "baremetal" if queued <= 1 and not has_comqueue else "standard"
+
+
 def to_dict(result: Result) -> dict[str, Any]:
     dep = result.deployment
     tel = result.telemetry
@@ -17,6 +24,7 @@ def to_dict(result: Result) -> dict[str, Any]:
         "tool": {"name": "fprime-sizer", "version": __version__},
         "deployment": {
             "name": dep.name,
+            "profile": profile(dep),
             "topology": dep.topology,
             "deployment_dir": dep.deployment_dir,
             "fprime_root": dep.fprime_root,

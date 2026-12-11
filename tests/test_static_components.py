@@ -94,3 +94,17 @@ def test_param_store_record_math_counts_value_check_bytes():
 
 def test_param_store_nearly_full_warns():
     assert ("M011", "warning") in _rules(analyze(_prm_dep([4] * 58, slots=64)))
+
+
+def test_report_profile_is_baremetal_only_for_passive_designs_without_comqueue():
+    from fprime_sizer.report.json_out import profile
+
+    d = _dep()
+    d.instances["a"] = Instance("a", "App.A", "passive", "App")
+    d.instances["w"] = Instance("w", "App.W", "queued", "App", queue_size=2)
+    assert profile(d) == "baremetal"
+    d.instances["x"] = Instance("x", "App.X", "active", "App", queue_size=10)
+    assert profile(d) == "standard"
+    d.instances.pop("x")
+    d.instances["cq"] = Instance("cq", "Svc.ComQueue", "passive", "App")
+    assert profile(d) == "standard"

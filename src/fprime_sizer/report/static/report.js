@@ -21,7 +21,7 @@
     ok: { label: "OK", icon: "✓", color: "--status-good" },
     unknown: { label: "Unknown", icon: "?", color: "--text-secondary" },
   };
-  const MEM_CATS = ["queues", "stacks", "buffer pools", "com queues", "telemetry store", "frame buffers"];
+  const MEM_CATS = ["queues", "stacks", "buffer pools", "com queues", "telemetry store", "frame buffers", "static memory"];
   const MEM_COLOR = (c) => `var(--series-${MEM_CATS.indexOf(c) + 1})`;
   const sevBadge = (s) => `<span class="status"><span class="sev-dot" style="background:var(${SEV[s].color})"></span>${SEV[s].icon} ${SEV[s].label}</span>`;
   const statusBadge = (s) => { const x = STATUS[s] || STATUS.unknown; return `<span class="status"><span class="sev-dot" style="background:var(${x.color})"></span>${x.icon} ${x.label}</span>`; };
@@ -67,6 +67,10 @@
     if (name === "graph") { if (!graphReady) { initGraph(); graphReady = true; } else cy.resize(); }
   }
 
+  // ---------------------------------------------------------------- profile
+  // Passive-only designs have no queues, pools or ComQueues; show those tabs only when they have content.
+  const baremetal = (D.deployment.profile === "baremetal");
+
   // ---------------------------------------------------------------- overview tiles
   (function tiles() {
     const mem = D.memory;
@@ -79,7 +83,11 @@
       ["Sized resources RAM", fmtB(mem.total), "queues, stacks, pools, ComQueue, TlmChan"],
       ["Possible savings", fmtB(saving), "from items flagged oversized"],
       ["Undersized items", String(low), "estimated need above current size"],
-      ["Queues / pools", `${queues} / ${pools}`, `${D.comqueues.reduce((a, c) => a + c.entries.length, 0)} ComQueue entries`],
+      baremetal
+        ? ["Static buffers", fmtB(D.items.filter((i) => i.category === "static-memory" || i.category === "buffer-pool").reduce((a, i) => a + (i.memory_current || 0), 0)),
+           [[D.items.filter((i) => i.category === "static-memory").length, "static memory block set"], [pools, "buffer pool"], [D.items.filter((i) => i.category === "tlm-packet").length, "telemetry packet"], [queues, "queue"]]
+             .filter(([n]) => n).map(([n, l]) => `${n} ${l}${n > 1 ? "s" : ""}`).join(", ") || "none"]
+        : ["Queues / pools", `${queues} / ${pools}`, `${D.comqueues.reduce((a, c) => a + c.entries.length, 0)} ComQueue entries`],
     ];
     $("#tiles").innerHTML = t.map(([k, v, d]) => `<div class="tile"><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div><div class="d">${esc(d)}</div></div>`).join("");
   })();
@@ -206,11 +214,45 @@
     wireClicks($("#rategroups"));
   })();
 
+  // Static resources (StaticMemory blocks, telemetry packets)
+  (function staticResources() {
+    const mem = D.items.filter((i) => i.category === "static-memory");
+    const pkts = D.items.filter((i) => i.category === "tlm-packet");
+    $("#static-mem-card").style.display = mem.length ? "" : "none";
+    $("#tlm-pkt-card").style.display = pkts.length ? "" : "none";
+    $("#static-mem").innerHTML = itemTable(mem, {
+      first: "Instance", click: true, labelFn: (i) => i.target,
+      extraHead: "<th>Clients (largest request)</th>",
+      extraCell: (i) => `<td class="mono small">${Object.entries((i.extra || {}).clients || {}).map(([c, r]) => `${esc(short(c))}: ${r.size != null ? fmt(r.size) + " B" : "unknown"}`).join("<br>") || "–"}</td>`,
+    }) + mem.map((i) => i.extra && i.extra.block != null ? `<p class="hint">${esc(short(i.target))}: block size ${fmt(i.extra.block)} B</p>` : "").join("");
+    wireClicks($("#static-mem"));
+    $("#tlm-pkts").innerHTML = itemTable(pkts, { first: "Packet", labelFn: (i) => i.label.replace(/^telemetry packet /, "") });
+  })();
+
   // Tables / config
   $("#tables").innerHTML = itemTable(D.items.filter((i) => i.category === "table"), { first: "Setting" });
   $("#config").innerHTML = `<table class="t"><thead><tr><th>Name</th><th class="num">Value</th><th>Source</th></tr></thead><tbody>` +
     Object.entries(D.constants).map(([k, v]) => `<tr><td class="mono">${esc(k)}</td><td class="num">${fmt(v)}</td><td class="small">FPP constant</td></tr>`).join("") +
     Object.entries(D.config).map(([k, v]) => `<tr><td class="mono">${esc(k)}</td><td class="num">${fmt(v)}</td><td class="small mono">${esc(D.config_sources[k] || "")}</td></tr>`).join("") + "</tbody></table>";
+
+  // Hide tabs with nothing to show; put the relevant ones first for the deployment's profile.
+  (function arrangeTabs() {
+    const has = {
+      queues: D.items.some((i) => i.category === "queue"),
+      buffers: D.pools.length > 0,
+      comqueue: D.comqueues.length > 0 && D.comqueues.some((c) => c.entries.length),
+      rategroups: D.rate_groups.length > 0,
+      static: D.items.some((i) => i.category === "static-memory" || i.category === "tlm-packet"),
+    };
+    for (const [tab, present] of Object.entries(has)) {
+      const btn = $(`#tabs button[data-tab="${tab}"]`);
+      if (btn && !present) { btn.style.display = "none"; $("#tab-" + tab).dataset.empty = "1"; }
+    }
+    if (baremetal) {
+      const nav = $("#tabs");
+      for (const tab of ["static", "tables"]) { const b = $(`#tabs button[data-tab="${tab}"]`); if (b) nav.insertBefore(b, nav.querySelector('[data-tab="graph"]')); }
+    }
+  })();
 
   // About / assumptions
   $("#about").innerHTML = `<h2>How the estimates are made</h2>
@@ -402,6 +444,7 @@
     $("#panel").innerHTML = h;
   }
 
-  // open graph straight away if hash says so
-  if (location.hash === "#graph") selectTab("graph");
+  // open a tab straight away if the URL hash names one (e.g. report.html#static)
+  const hashTab = location.hash.replace(/^#/, "");
+  if (hashTab && $(`#tabs button[data-tab="${hashTab}"]`)) selectTab(hashTab);
 })();

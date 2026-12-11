@@ -24,6 +24,7 @@
   <button role="tab" data-tab="buffers">Buffer pools</button>
   <button role="tab" data-tab="comqueue">ComQueue</button>
   <button role="tab" data-tab="rategroups">Rate groups</button>
+  <button role="tab" data-tab="static">Static resources</button>
   <button role="tab" data-tab="tables">Config &amp; tables</button>
   <button role="tab" data-tab="about">Assumptions</button>
 </nav>
@@ -65,6 +66,14 @@
     <p class="hint">Each entry buffers packets from one source until the link is ready. Needed = packets per source burst × backlog cycles (or the telemetry high-water mark).</p>
     <div id="comqueue"></div></div></section>
   <section id="tab-rategroups" class="tab"><div class="card"><h2>Rate groups</h2><div id="rategroups"></div></div></section>
+  <section id="tab-static" class="tab">
+    <div class="card" id="static-mem-card"><h2>Static memory blocks</h2>
+      <p class="hint">Svc.StaticMemory hands out one fixed block per port index. Each client may allocate only once at a time and no more than the block size.</p>
+      <div id="static-mem"></div></div>
+    <div class="card" id="tlm-pkt-card"><h2>Telemetry packets</h2>
+      <p class="hint">Needed = packet header + serialized value of every channel in the packet. A packet must fit one Fw::ComBuffer (FW_COM_BUFFER_MAX_SIZE).</p>
+      <div id="tlm-pkts"></div></div>
+  </section>
   <section id="tab-tables" class="tab"><div class="card"><h2>Framework tables and buffer limits</h2><div id="tables"></div></div>
     <div class="card"><h2>Configuration values</h2><div id="config"></div></div></section>
   <section id="tab-about" class="tab"><div class="card" id="about"></div></section>
