@@ -140,9 +140,10 @@ Unknown values (unresolvable C++ expressions, allocators the tool doesn't know) 
 | T003 | error/warning/info | TlmChan hash buckets < channels (info when far oversized); warning when `TLMCHAN_MAX_ENTRIES_PER_RUN` defers channels |
 | T004 | error/info | `PRMDB_NUM_DB_ENTRIES` < parameters (info when far oversized) |
 | T005 | error | `FW_*_BUFFER_MAX_SIZE` smaller than the largest command, event, channel or parameter payload |
-| R001 | warning | Rate-monotonic violation (a faster rate group has lower priority) |
+| R001 | warning | Rate-monotonic violation (a faster rate group has lower priority, or the same priority as a slower one on its core) |
 | R002 | error | `RgCycleSlips` > 0 |
 | R003 | warning/error | `RgMaxTime` ≥ 80 % of the period, error when it exceeds the period (needs `--base-rate-hz`) |
+| R004 | warning / info | A thread that is not a rate group can preempt a rate group on its core (warning), or shares its priority (info); includes driver threads started from C++ |
 
 ## Limitations
 

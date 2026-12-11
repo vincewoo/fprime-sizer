@@ -32,6 +32,8 @@ def test_model(mini_deployment):
     assert d.instances["Deploy.rg2"].settings["resolved_args"]["RG_CONTEXT_BASE"] == 7
     # buffer handlers are read from the C++ next to the component's .fpp
     assert d.instances["Deploy.consumer"].settings["buffer_forwards"] == {"dataIn": ["dataReturnOut"]}
+    # a driver's read thread comes from its start() call
+    assert d.instances["Deploy.driver"].settings["thread"] == {"priority": 12, "cpu": 1}
 
 
 def test_static_findings(mini_deployment):

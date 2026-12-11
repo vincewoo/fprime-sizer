@@ -284,7 +284,8 @@ def load(layout: ProjectLayout, topology: Optional[str] = None, excludes: Iterab
         v = ld.lookup_int(name)
         if v is not None:
             dep.constants[name] = v
-    dep.config = {k: v for k, v in header_values.items() if k in config_headers.KNOWN_KEYS or k.startswith(("CMD_", "TLMCHAN", "PRMDB", "BUFFERMGR", "FILEDOWNLINK", "TELEM_ID"))}
+    dep.config = {k: v for k, v in header_values.items() if k in config_headers.KNOWN_KEYS or k.startswith(("CMD_", "TLMCHAN", "PRMDB", "BUFFERMGR", "FILEDOWNLINK", "TELEM_ID"))
+                  or k == "POSIX_THREADS_USE_LINUX_PRIORITIES"}
     dep.config_sources = {k: header_sources.get(k, "") for k in dep.config}
 
     cpp_text = ""
@@ -362,7 +363,7 @@ def load(layout: ProjectLayout, topology: Optional[str] = None, excludes: Iterab
     for inst in dep.instances.values():
         code = "\n".join(inst.phase_code.values())
         calls: dict[str, list[list[str]]] = {}
-        for method in ("configure", "setup", "allocateQueue", "configureRecv", "configureSend", "open", "startTimer"):
+        for method in ("configure", "setup", "allocateQueue", "configureRecv", "configureSend", "open", "startTimer", "start"):
             found = cppexpr.find_calls(code, inst.name.replace(".", "::"), method) + cppexpr.find_calls(cpp_text, inst.name.replace(".", "::"), method)
             if found:
                 calls[method] = found
@@ -379,6 +380,7 @@ def load(layout: ProjectLayout, topology: Optional[str] = None, excludes: Iterab
                         if v is not None:
                             resolved[arg] = v
             inst.settings["resolved_args"] = resolved
+            _driver_thread(inst, res)
     for struct in ("Svc.FprimeProtocol.FrameHeader", "Svc.FprimeProtocol.FrameTrailer", "FwSizeStoreType"):
         size = ld.alias_size(struct, -1)
         if size >= 0:
@@ -552,6 +554,28 @@ def _fill_component(ld: _Loader, inst: Instance, comp, enum_size: int, index_siz
         inst.msg_size = (max(known) if known else 0) + enum_size + index_size
         if any(s is None for s in sizes):
             inst.settings["msg_size_partial"] = True
+
+
+# Passive drivers that run their own thread: argument positions of (priority, cpu) in their start() call.
+DRIVER_THREAD_ARGS = {
+    "Drv.PosixUartDriver": (0, 2),
+    "VxWorksDrv.VxWorksUartDriver": (0, 2),
+    "Drv.TcpClient": (1, 3),
+    "Drv.TcpServer": (1, 3),
+    "Drv.Udp": (1, 3),
+}
+
+
+def _driver_thread(inst: Instance, res: Callable[[str], Optional[int]]) -> None:
+    """Record a driver's read thread (priority, cpu) from its start() call."""
+    spec = DRIVER_THREAD_ARGS.get(inst.component)
+    calls = inst.settings.get("calls", {}).get("start")
+    if inst.kind != "passive" or spec is None or not calls:
+        return
+    args = calls[0]
+    prio = cppexpr.evaluate(args[spec[0]], res) if len(args) > spec[0] else None
+    cpu = cppexpr.evaluate(args[spec[1]], res) if len(args) > spec[1] else None
+    inst.settings["thread"] = {"priority": prio, "cpu": cpu if cpu is not None and cpu >= 0 else None}
 
 
 def _buffer_forwards(ld: _Loader, comp, cache: dict[str, dict[str, list[str]]]) -> dict[str, list[str]]:

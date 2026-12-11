@@ -103,6 +103,7 @@ class _Analyzer:
         self.comqueues()
         self.tables()
         self.rate_groups()
+        self.task_layout()
         self.static_components()
         self.misc_memory()
         order = {"error": 0, "warning": 1, "info": 2}
@@ -857,9 +858,7 @@ class _Analyzer:
         for rg in self.dep.rate_groups:
             if rg.divider:
                 rg.rate_hz = self.dep.base_rate_hz / rg.divider
-        inverted = self.opts.lower_priority_is_higher
-        if inverted is None:
-            inverted = "vxworks" in (self.dep.toolchain or "").lower()
+        inverted = self.priority_inverted()
         active = [rg for rg in self.dep.rate_groups if rg.component == "Svc.ActiveRateGroup" and rg.rate_hz and rg.priority is not None]
         for a in active:
             if inverted:
@@ -872,6 +871,17 @@ class _Analyzer:
                 self.find("R001", "warning", "rategroup", a.instance, "Rate-monotonic priority violation",
                           f"{a.instance} runs at {_hz(a.rate_hz)} with priority {a.priority}, below slower rate group(s) {names}. "
                           f"Faster rate groups should have higher priority"
+                          + (" (lower number = higher priority on this toolchain)." if inverted else "."),
+                          current=a.priority, suggested=top)
+            tied = [b for b in active if a.rate_hz > b.rate_hz and a.priority == b.priority
+                    and self.dep.instances[a.instance].cpu == self.dep.instances[b.instance].cpu]
+            if tied and not slower:
+                top = a.priority - 1 if inverted else a.priority + 1
+                names = ", ".join(f"{b.instance} ({_hz(b.rate_hz)})" for b in tied)
+                self.find("R001", "warning", "rategroup", a.instance, "Rate groups share a priority",
+                          f"{a.instance} runs at {_hz(a.rate_hz)} with the same priority ({a.priority}) as slower rate "
+                          f"group(s) {names} on the same core, so a long slower cycle can delay its tick until the "
+                          f"time slice ends. Faster rate groups should have higher priority"
                           + (" (lower number = higher priority on this toolchain)." if inverted else "."),
                           current=a.priority, suggested=top)
         if not self.tel:
@@ -891,6 +901,63 @@ class _Analyzer:
                               f"RgMaxTime {maxt} µs is {100 * maxt / period_us:.0f}% of the {period_us:.0f} µs period"
                               + (" (period assumes a 1 Hz driver tick; pass --base-rate-hz)" if self.dep.base_rate_assumed else "") + ".",
                               evidence="telemetry")
+
+    def priority_inverted(self) -> bool:
+        """True when a lower number is a higher priority (VxWorks, or Linux with Linux-defined priorities)."""
+        if self.opts.lower_priority_is_higher is not None:
+            return self.opts.lower_priority_is_higher
+        return "vxworks" in (self.dep.toolchain or "").lower() or bool(self.dep.config.get("POSIX_THREADS_USE_LINUX_PRIORITIES"))
+
+    def threads(self) -> list[tuple[str, int, Optional[int]]]:
+        """(name, priority, cpu) of every thread with a known priority; cpu None means the scheduler picks the core."""
+        out = []
+        for inst in self.dep.instances.values():
+            if inst.kind == "active" and inst.priority is not None:
+                out.append((inst.name, inst.priority, inst.cpu))
+            t = inst.settings.get("thread")
+            if t and t.get("priority") is not None:
+                out.append((inst.name, t["priority"], t.get("cpu")))
+        return out
+
+    def task_layout(self) -> None:
+        """R004: a thread that can preempt or delay a rate group pinned to a core."""
+        inverted = self.priority_inverted()
+
+        def above(p: int, q: int) -> bool:
+            return p < q if inverted else p > q
+
+        rgs = {rg.instance: rg for rg in self.dep.rate_groups if rg.component == "Svc.ActiveRateGroup" and rg.priority is not None}
+        threads = self.threads()
+        for name, rg in sorted(rgs.items()):
+            inst = self.dep.instances.get(name)
+            if inst is None or inst.cpu is None:
+                continue
+            higher, equal = [], []
+            for other, prio, cpu in threads:
+                if other == name or (cpu is not None and cpu != inst.cpu):
+                    continue
+                if other in rgs:
+                    continue  # rate groups against each other are R001's job
+                where = f"core {cpu}" if cpu is not None else "any core"
+                if above(prio, rg.priority):
+                    higher.append(f"{other} (priority {prio}, {where})")
+                elif prio == rg.priority:
+                    equal.append(f"{other} (priority {prio}, {where})")
+            if not higher and not equal:
+                continue
+            hz = f" {_hz(rg.rate_hz)}" if rg.rate_hz else ""
+            order = "lower number = higher priority" if inverted else "higher number = higher priority"
+            if higher:
+                self.find("R004", "warning", "rategroup", name, "Thread can preempt a rate group on its core",
+                          f"{name} ({hz.strip() or 'rate group'}, priority {rg.priority}, core {inst.cpu}) can be preempted by "
+                          f"{', '.join(higher)}. Time spent in those threads counts against the{hz} cycle and can cause cycle slips.",
+                          current=rg.priority, rationale=f"Priorities compared with {order}. Move the threads to another core, "
+                                                         f"lower their priority, or account for their worst-case run time in the cycle budget.")
+            else:
+                self.find("R004", "info", "rategroup", name, "Thread shares a rate group's core and priority",
+                          f"{name} (priority {rg.priority}, core {inst.cpu}) shares its priority with {', '.join(equal)}; "
+                          f"a tick can wait until that thread blocks or its time slice ends.",
+                          current=rg.priority, rationale=f"Priorities compared with {order}.")
 
     # ------------------------------------------------------------------ other memory
     def misc_memory(self) -> None:

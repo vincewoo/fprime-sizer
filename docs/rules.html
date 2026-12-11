@@ -92,9 +92,10 @@ can be silenced in the <a href="hints.html">hints file</a>.</p>
 <h2 id="rate-groups">Rate groups</h2>
 <div class="table-wrap"><table>
 <tr><th>ID</th><th>Severity</th><th>Check</th></tr>
-<tr><td><code>R001</code></td><td>warning</td><td>Rate-monotonic violation (a faster rate group has lower priority)</td></tr>
+<tr><td><code>R001</code></td><td>warning</td><td>Rate-monotonic violation (a faster rate group has lower priority, or the same priority as a slower one on its core)</td></tr>
 <tr><td><code>R002</code></td><td>error</td><td><code>RgCycleSlips</code> &gt; 0</td></tr>
 <tr><td><code>R003</code></td><td>warning / error</td><td><code>RgMaxTime</code> ≥ 80 % of the period, error when it exceeds the period (needs <code>--base-rate-hz</code>)</td></tr>
+<tr><td><code>R004</code></td><td>warning / info</td><td>A thread that is not a rate group can preempt a rate group on its core (warning), or shares its priority (info); includes driver threads started from C++</td></tr>
 </table></div>
 <nav class="pager"><a class="prev" href="how-it-works.html"><small>Previous</small>How sizes are estimated</a><a class="next" href="cli.html"><small>Next</small>Command line</a></nav>
 <p class="footer">fprime-sizer · <a href="https://github.com/vincewoo/fprime-sizer">source on GitHub</a> · Apache-2.0. F´ (F Prime) is NASA/JPL's open-source flight software framework; this project is not affiliated with it.</p>
