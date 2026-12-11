@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Regenerate the example reports from an F´ checkout.
 
-    python examples/make_examples.py /path/to/fprime
+    python examples/make_examples.py /path/to/fprime [OUTPUT_DIR]
+
+OUTPUT_DIR defaults to this examples/ directory.
 
 * ref-report.html: F´'s TestDeploymentsProject/Ref as-is (static analysis).
 * ref-undersized-report.html: a copy of Ref with deliberate sizing mistakes, analyzed
@@ -53,7 +55,9 @@ def run(fprime: Path, out: Path) -> None:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
+    if len(sys.argv) not in (2, 3):
         raise SystemExit(__doc__)
-    run(Path(sys.argv[1]).resolve(), HERE)
-    print("wrote", HERE / "ref-report.html", "and", HERE / "ref-undersized-report.html")
+    out = Path(sys.argv[2]).resolve() if len(sys.argv) == 3 else HERE
+    out.mkdir(parents=True, exist_ok=True)
+    run(Path(sys.argv[1]).resolve(), out)
+    print("wrote", out / "ref-report.html", "and", out / "ref-undersized-report.html")

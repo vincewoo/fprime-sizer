@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Command line · fprime-sizer</title>
+<meta name="description" content="All options of fprime-sizer analyze.">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,400,500,700%7CRoboto+Mono:400,700&display=fallback">
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/site.js"></script>
+</head>
+<body>
+<header class="topbar">
+  <button class="btn menu-btn" id="menu-btn" aria-expanded="false" aria-controls="sidebar">☰ Menu</button>
+  <a class="brand" href="index.html">fprime-sizer <span>User Guide</span></a>
+  <div class="spacer"></div>
+  <a class="top-link" href="examples/ref-undersized-report.html">Live demo</a>
+  <a class="top-link" href="https://github.com/vincewoo/fprime-sizer">GitHub</a>
+  <button class="btn" id="theme-btn" title="Toggle light/dark">◐ Theme</button>
+</header>
+<div class="layout">
+<nav class="sidebar" id="sidebar" aria-label="Guide">
+<h4>Start</h4>
+<a href="index.html">Overview</a>
+<a href="getting-started.html">Getting started</a>
+<a href="examples.html">Example reports</a>
+<h4>Guide</h4>
+<a href="report.html">Reading the report</a>
+<a href="telemetry.html">Runtime telemetry</a>
+<a href="hints.html">Hints file</a>
+<a href="ci.html">Using it in CI</a>
+<h4>Reference</h4>
+<a href="how-it-works.html">How sizes are estimated</a>
+<a href="rules.html">Rules</a>
+<a href="cli.html" aria-current="page">Command line</a>
+<div class="toc"><a href="#project-layout">Project layout</a><a href="#analysis">Analysis</a><a href="#output">Output</a></div>
+</nav>
+<main>
+<h1>Command line</h1>
+<p class="lead">All options of <code>fprime-sizer analyze</code>.</p>
+<pre><code>fprime-sizer analyze DEPLOYMENT [options]</code></pre>
+<p><code>DEPLOYMENT</code> is the deployment directory (the one holding <code>Top/</code>). If you give a directory
+that contains exactly one deployment, that one is used.</p>
+
+<h2 id="project-layout">Project layout</h2>
+<div class="table-wrap"><table>
+<tr><th>Option</th><th>Meaning</th></tr>
+<tr><td><code>--topology NAME</code></td><td>Qualified topology name, if the deployment defines several (default: the deployment's top-level topology)</td></tr>
+<tr><td><code>--fprime-root DIR</code></td><td>F´ framework checkout (default: from <code>settings.ini</code> or <code>lib/fprime</code>)</td></tr>
+<tr><td><code>--project-root DIR</code></td><td>Project root (default: from <code>settings.ini</code>)</td></tr>
+<tr><td><code>--config-dir DIR</code></td><td>Project config directory overriding F´'s <code>default/config</code></td></tr>
+<tr><td><code>--lib DIR</code></td><td>Extra library directory with FPP (repeatable)</td></tr>
+<tr><td><code>--exclude GLOB</code></td><td>Leave out <code>.fpp</code> files matching the glob (repeatable)</td></tr>
+<tr><td><code>--fpp FILE</code></td><td>Add an extra <code>.fpp</code> file (repeatable)</td></tr>
+<tr><td><code>--no-prune</code></td><td>Analyze every <code>.fpp</code> file found. By default, files the deployment never references are skipped, since unused library files often clash.</td></tr>
+</table></div>
+
+<h2 id="analysis">Analysis</h2>
+<div class="table-wrap"><table>
+<tr><th>Option</th><th>Meaning</th></tr>
+<tr><td><code>-t</code>, <code>--telemetry PATH</code></td><td>GDS log directory, <code>channel.log</code> or CSV export (repeatable). See <a href="telemetry.html">Runtime telemetry</a>.</td></tr>
+<tr><td><code>--hints FILE</code></td><td>TOML hints file. See <a href="hints.html">Hints file</a>.</td></tr>
+<tr><td><code>--margin X</code></td><td>Safety factor applied to estimates (default 1.25)</td></tr>
+<tr><td><code>--base-rate-hz HZ</code></td><td>Rate of the rate group driver's input tick; enables timing checks (default: 1 Hz assumed)</td></tr>
+</table></div>
+
+<h2 id="output">Output</h2>
+<div class="table-wrap"><table>
+<tr><th>Option</th><th>Meaning</th></tr>
+<tr><td><code>--html FILE</code></td><td>Write the interactive HTML report</td></tr>
+<tr><td><code>--json FILE</code></td><td>Write the full analysis as JSON. See <a href="ci.html#json-output">JSON output</a>.</td></tr>
+<tr><td><code>--fail-on error|warning|never</code></td><td>Exit with code 1 when findings of this severity or worse exist (default <code>error</code>)</td></tr>
+<tr><td><code>-v</code>, <code>--verbose</code></td><td>Also print every sized item, not just the findings</td></tr>
+<tr><td><code>-q</code>, <code>--quiet</code></td><td>Print no terminal report</td></tr>
+<tr><td><code>--version</code></td><td>Print the version</td></tr>
+</table></div>
+<p>Exit codes: <code>0</code> OK; <code>1</code> findings at or above <code>--fail-on</code>; <code>2</code> the model could not be loaded.</p>
+<nav class="pager"><a class="prev" href="rules.html"><small>Previous</small>Rules</a></nav>
+<p class="footer">fprime-sizer · <a href="https://github.com/vincewoo/fprime-sizer">source on GitHub</a> · Apache-2.0. F´ (F Prime) is NASA/JPL's open-source flight software framework; this project is not affiliated with it.</p>
+</main>
+</div>
+</body>
+</html>

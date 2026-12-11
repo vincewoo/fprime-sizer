@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Example reports · fprime-sizer</title>
+<meta name="description" content="Interactive example reports of F´&#x27;s Ref deployment, as shipped and with deliberate sizing mistakes.">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,400,500,700%7CRoboto+Mono:400,700&display=fallback">
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/site.js"></script>
+</head>
+<body>
+<header class="topbar">
+  <button class="btn menu-btn" id="menu-btn" aria-expanded="false" aria-controls="sidebar">☰ Menu</button>
+  <a class="brand" href="index.html">fprime-sizer <span>User Guide</span></a>
+  <div class="spacer"></div>
+  <a class="top-link" href="examples/ref-undersized-report.html">Live demo</a>
+  <a class="top-link" href="https://github.com/vincewoo/fprime-sizer">GitHub</a>
+  <button class="btn" id="theme-btn" title="Toggle light/dark">◐ Theme</button>
+</header>
+<div class="layout">
+<nav class="sidebar" id="sidebar" aria-label="Guide">
+<h4>Start</h4>
+<a href="index.html">Overview</a>
+<a href="getting-started.html">Getting started</a>
+<a href="examples.html" aria-current="page">Example reports</a>
+<div class="toc"><a href="#ref-as-shipped">Ref, as shipped</a><a href="#ref-with-sizing-mistakes">Ref with sizing mistakes</a><a href="#regenerate-the-examples">Regenerate the examples</a></div>
+<h4>Guide</h4>
+<a href="report.html">Reading the report</a>
+<a href="telemetry.html">Runtime telemetry</a>
+<a href="hints.html">Hints file</a>
+<a href="ci.html">Using it in CI</a>
+<h4>Reference</h4>
+<a href="how-it-works.html">How sizes are estimated</a>
+<a href="rules.html">Rules</a>
+<a href="cli.html">Command line</a>
+</nav>
+<main>
+<h1>Example reports</h1>
+<p class="lead">Two reports of F´'s upstream <code>Ref</code> deployment: one as shipped, and one with deliberate
+sizing mistakes analyzed together with telemetry. Both are full, interactive reports.</p>
+
+<div class="cards">
+  <a class="card" href="examples/ref-report.html">
+    <img src="assets/img/ref-overview.webp" width="1280" height="800" alt="" loading="lazy">
+    <div class="body"><h3>Ref, as shipped</h3><p>Static analysis only.</p>
+    <div class="chips"><span class="chip"><span class="dot good"></span>0 errors</span><span class="chip">0 warnings</span><span class="chip"><span class="dot info"></span>10 infos</span></div></div>
+  </a>
+  <a class="card" href="examples/ref-undersized-report.html">
+    <img src="assets/img/overview-dark.webp" width="1280" height="800" alt="" loading="lazy">
+    <div class="body"><h3>Ref with sizing mistakes + telemetry</h3><p>Seven settings changed, synthetic GDS log.</p>
+    <div class="chips"><span class="chip"><span class="dot crit"></span>6 errors</span><span class="chip"><span class="dot warn"></span>5 warnings</span><span class="chip"><span class="dot info"></span>6 infos</span></div></div>
+  </a>
+</div>
+
+<h2 id="ref-as-shipped">Ref, as shipped</h2>
+<p><a href="examples/ref-report.html">Open the report</a>. Generated with:</p>
+<pre><code>fprime-sizer analyze fprime/TestDeploymentsProject/Ref --html ref-report.html</code></pre>
+<p><code>Ref</code> is sized generously, so there are no errors or warnings. The ten info findings are places where
+memory could be saved:</p>
+<div class="table-wrap"><table>
+<tr><th>Rule</th><th>Target</th><th>Finding</th></tr>
+<tr><td><code>C004</code></td><td>ComCcsds.comQueue</td><td>The telemetry entry has depth 500 where about 32 packets queue per cycle; depth 40 saves ~237 KiB. The events entry (200 → 25) saves ~90 KiB.</td></tr>
+<tr><td><code>T003</code></td><td>TLMCHAN_HASH_BUCKETS</td><td>500 buckets for 190 channels; 250 saves ~259 KiB.</td></tr>
+<tr><td><code>B004</code></td><td>ComCcsds.commsBufferManager</td><td>Bin 1 holds 30 × 3000 B buffers, but no client requests more than 1024 B.</td></tr>
+<tr><td><code>Q002</code></td><td>Ref.SG2 … SG5</td><td>Queues of 10 messages where the burst model needs 1.</td></tr>
+<tr><td><code>B003</code>, <code>B005</code></td><td>DataProducts.dpBufferManager</td><td>Data product request sizes are only known at run time, and the worst-case number of buffers in flight exceeds the pool. Both are notes to check, not errors.</td></tr>
+</table></div>
+<div class="note"><p>Info findings are suggestions. Flight projects often keep extra margin on purpose; a
+<a href="hints.html">hints file</a> can silence the rules or targets you've decided on.</p></div>
+
+<h2 id="ref-with-sizing-mistakes">Ref with sizing mistakes</h2>
+<p><a href="examples/ref-undersized-report.html">Open the report</a>. This is a copy of <code>Ref</code> with seven values made smaller,
+analyzed together with <a href="examples/synthetic-channel.log">synthetic-channel.log</a> at a 10 Hz base rate:</p>
+<pre><code>fprime-sizer analyze Ref --telemetry synthetic-channel.log --base-rate-hz 10 --html ref-undersized-report.html</code></pre>
+<div class="note warn"><p><strong>The telemetry is synthetic.</strong> It was written by hand to show the
+telemetry-driven checks; it does not come from a real run.</p></div>
+<p>Each change, and the findings that catch it:</p>
+<div class="table-wrap"><table>
+<tr><th>Change</th><th>Findings</th><th>Where to look</th></tr>
+<tr><td>ComCcsds buffer bins: <code>commsBuffSize</code> 2048 → 512, <code>commsFileBuffSize</code> 3000 → 768, <code>commsFileBuffCount</code> 30 → 8</td>
+  <td><span class="dot crit"></span><code>B001</code> the largest bin (768 B) is smaller than the 1024 B that frameAccumulator and comDriver request.<br>
+  <span class="dot crit"></span><code>B006</code> telemetry shows <code>NoBuffs</code> = 11.</td><td><a class="open-demo" href="examples/ref-undersized-report.html#buffers">Buffer pools →</a></td></tr>
+<tr><td>ComQueue telemetry entry depth 500 → 12</td>
+  <td><span class="dot warn"></span><code>C001</code> shallower than the ~32 packets expected per backlog.<br>
+  <span class="dot warn"></span><code>C005</code> telemetry depth reached 12 of 12.<br>
+  <span class="dot crit"></span><code>C006</code> 15 packets dropped.</td><td><a class="open-demo" href="examples/ref-undersized-report.html#comqueue">ComQueue →</a></td></tr>
+<tr><td><code>CdhCore.health</code> queue 25 → 8</td>
+  <td><span class="dot crit"></span><code>Q001</code> 13 pingers plus commands can send 14 messages at once, and the ports assert on overflow. Suggests 20.</td><td><a class="open-demo" href="examples/ref-undersized-report.html#queues">Queues →</a></td></tr>
+<tr><td><code>TLMCHAN_HASH_BUCKETS</code> 500 → 150</td>
+  <td><span class="dot crit"></span><code>T003</code> 150 buckets for 190 channels.<br>
+  <span class="dot warn"></span><code>T003</code> <code>TLMCHAN_MAX_ENTRIES_PER_RUN</code> follows the bucket count, so channels are deferred.</td><td><a class="open-demo" href="examples/ref-undersized-report.html#tables">Config &amp; tables →</a></td></tr>
+<tr><td><code>rateGroup1Comp</code> priority 43 → 40</td>
+  <td><span class="dot warn"></span><code>R001</code> the 10 Hz group now has a lower priority than the 5 Hz and 2.5 Hz groups.</td><td><a class="open-demo" href="examples/ref-undersized-report.html#rategroups">Rate groups →</a></td></tr>
+<tr><td>(telemetry only)</td>
+  <td><span class="dot crit"></span><code>R002</code> one cycle slip in <code>rateGroup1Comp</code>.<br>
+  <span class="dot warn"></span><code>R003</code> <code>RgMaxTime</code> reached 87 % of the 100 ms period.</td><td><a class="open-demo" href="examples/ref-undersized-report.html#rategroups">Rate groups →</a></td></tr>
+</table></div>
+<p>The <code>B004</code> and <code>C004</code> savings from the first report are gone, because those settings are now
+too small instead of too large. The remaining infos are the same as before.</p>
+
+<h2 id="regenerate-the-examples">Regenerate the examples</h2>
+<p>The published examples are built from the current fprime-sizer source against a pinned F´ commit every time the
+site is deployed. To rebuild them locally:</p>
+<pre><code>git clone https://github.com/nasa/fprime
+python examples/make_examples.py fprime</code></pre>
+<p>The script writes <code>ref-report.html</code> and <code>ref-undersized-report.html</code> into
+<code>examples/</code>, or into the directory given as a second argument. It applies the mistakes to a temporary copy
+of the F´ checkout, so your clone is left unchanged.</p>
+<nav class="pager"><a class="prev" href="getting-started.html"><small>Previous</small>Getting started</a><a class="next" href="report.html"><small>Next</small>Reading the report</a></nav>
+<p class="footer">fprime-sizer · <a href="https://github.com/vincewoo/fprime-sizer">source on GitHub</a> · Apache-2.0. F´ (F Prime) is NASA/JPL's open-source flight software framework; this project is not affiliated with it.</p>
+</main>
+</div>
+</body>
+</html>

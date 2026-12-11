@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rules · fprime-sizer</title>
+<meta name="description" content="Reference of every fprime-sizer rule.">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,400,500,700%7CRoboto+Mono:400,700&display=fallback">
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/site.js"></script>
+</head>
+<body>
+<header class="topbar">
+  <button class="btn menu-btn" id="menu-btn" aria-expanded="false" aria-controls="sidebar">☰ Menu</button>
+  <a class="brand" href="index.html">fprime-sizer <span>User Guide</span></a>
+  <div class="spacer"></div>
+  <a class="top-link" href="examples/ref-undersized-report.html">Live demo</a>
+  <a class="top-link" href="https://github.com/vincewoo/fprime-sizer">GitHub</a>
+  <button class="btn" id="theme-btn" title="Toggle light/dark">◐ Theme</button>
+</header>
+<div class="layout">
+<nav class="sidebar" id="sidebar" aria-label="Guide">
+<h4>Start</h4>
+<a href="index.html">Overview</a>
+<a href="getting-started.html">Getting started</a>
+<a href="examples.html">Example reports</a>
+<h4>Guide</h4>
+<a href="report.html">Reading the report</a>
+<a href="telemetry.html">Runtime telemetry</a>
+<a href="hints.html">Hints file</a>
+<a href="ci.html">Using it in CI</a>
+<h4>Reference</h4>
+<a href="how-it-works.html">How sizes are estimated</a>
+<a href="rules.html" aria-current="page">Rules</a>
+<div class="toc"><a href="#queues">Queues</a><a href="#buffer-pools">Buffer pools</a><a href="#comqueue">ComQueue</a><a href="#framework-tables">Framework tables</a><a href="#rate-groups">Rate groups</a></div>
+<a href="cli.html">Command line</a>
+</nav>
+<main>
+<h1>Rules</h1>
+<p class="lead">Every check fprime-sizer runs. Rule IDs appear in the terminal output, the JSON and the report, and
+can be silenced in the <a href="hints.html">hints file</a>.</p>
+
+<h2 id="queues">Queues</h2>
+<div class="table-wrap"><table>
+<tr><th>ID</th><th>Severity</th><th>Check</th></tr>
+<tr><td><code>Q001</code></td><td>error / warning</td><td>Queue smaller than the burst model (error when an <code>assert</code> port is involved and the shortfall is large)</td></tr>
+<tr><td><code>Q002</code></td><td>info</td><td>Queue far larger than needed (≥ 4× suggested and ≥ 4 KiB wasted)</td></tr>
+<tr><td><code>Q003</code></td><td>info</td><td>Active/queued instance with no connected async inputs</td></tr>
+<tr><td><code>Q004</code></td><td>error</td><td>ComQueue's own message queue dropped messages (telemetry)</td></tr>
+</table></div>
+
+<h2 id="buffer-pools">Buffer pools</h2>
+<div class="table-wrap"><table>
+<tr><th>ID</th><th>Severity</th><th>Check</th></tr>
+<tr><td><code>B000</code></td><td>info</td><td>Pool configuration notes (unresolved phase code etc.)</td></tr>
+<tr><td><code>B001</code></td><td>error</td><td>No bin large enough for a client's request</td></tr>
+<tr><td><code>B002</code></td><td>warning</td><td>Bins not sorted by size (smaller requests take large buffers)</td></tr>
+<tr><td><code>B003</code></td><td>warning / info</td><td>Estimated buffers in flight exceed the bin's count</td></tr>
+<tr><td><code>B004</code></td><td>info</td><td>Bins much larger than any request</td></tr>
+<tr><td><code>B005</code></td><td>info</td><td>Client's allocation size unknown</td></tr>
+<tr><td><code>B006</code></td><td>error</td><td><code>NoBuffs</code> / <code>EmptyBuffs</code> &gt; 0 in telemetry</td></tr>
+<tr><td><code>B007</code></td><td>warning</td><td><code>HiBuffs</code> ≥ 90 % of the pool</td></tr>
+<tr><td><code>B008</code></td><td>info</td><td>Telemetry shows the pool can shrink</td></tr>
+<tr><td><code>B009</code></td><td>error</td><td>More bins than <code>BUFFERMGR_MAX_NUM_BINS</code></td></tr>
+</table></div>
+
+<h2 id="comqueue">ComQueue</h2>
+<div class="table-wrap"><table>
+<tr><th>ID</th><th>Severity</th><th>Check</th></tr>
+<tr><td><code>C000</code></td><td>info</td><td>ComQueue configuration notes</td></tr>
+<tr><td><code>C001</code></td><td>warning</td><td>Entry shallower than one burst × <code>burst_cycles</code></td></tr>
+<tr><td><code>C002</code></td><td>error</td><td>Connected input with no configured depth</td></tr>
+<tr><td><code>C003</code></td><td>info</td><td>Depth configured for an unconnected input</td></tr>
+<tr><td><code>C004</code></td><td>info</td><td>Entry far deeper than needed</td></tr>
+<tr><td><code>C005</code></td><td>warning</td><td>Telemetry depth high-water close to the configured depth</td></tr>
+<tr><td><code>C006</code></td><td>error</td><td>Managed/ingress drops in telemetry</td></tr>
+</table></div>
+
+<h2 id="framework-tables">Framework tables</h2>
+<div class="table-wrap"><table>
+<tr><th>ID</th><th>Severity</th><th>Check</th></tr>
+<tr><td><code>T001</code></td><td>error / info</td><td><code>CMD_DISPATCHER_DISPATCH_TABLE_SIZE</code> &lt; number of opcodes (info when far oversized)</td></tr>
+<tr><td><code>T002</code></td><td>warning</td><td><code>CMD_DISPATCHER_SEQUENCER_TABLE_SIZE</code> &lt; command sources</td></tr>
+<tr><td><code>T003</code></td><td>error / warning / info</td><td>TlmChan hash buckets &lt; channels (info when far oversized); warning when <code>TLMCHAN_MAX_ENTRIES_PER_RUN</code> defers channels</td></tr>
+<tr><td><code>T004</code></td><td>error / info</td><td><code>PRMDB_NUM_DB_ENTRIES</code> &lt; parameters (info when far oversized)</td></tr>
+<tr><td><code>T005</code></td><td>error</td><td><code>FW_*_BUFFER_MAX_SIZE</code> smaller than the largest command, event, channel or parameter payload</td></tr>
+</table></div>
+
+<h2 id="rate-groups">Rate groups</h2>
+<div class="table-wrap"><table>
+<tr><th>ID</th><th>Severity</th><th>Check</th></tr>
+<tr><td><code>R001</code></td><td>warning</td><td>Rate-monotonic violation (a faster rate group has lower priority)</td></tr>
+<tr><td><code>R002</code></td><td>error</td><td><code>RgCycleSlips</code> &gt; 0</td></tr>
+<tr><td><code>R003</code></td><td>warning / error</td><td><code>RgMaxTime</code> ≥ 80 % of the period, error when it exceeds the period (needs <code>--base-rate-hz</code>)</td></tr>
+</table></div>
+<nav class="pager"><a class="prev" href="how-it-works.html"><small>Previous</small>How sizes are estimated</a><a class="next" href="cli.html"><small>Next</small>Command line</a></nav>
+<p class="footer">fprime-sizer · <a href="https://github.com/vincewoo/fprime-sizer">source on GitHub</a> · Apache-2.0. F´ (F Prime) is NASA/JPL's open-source flight software framework; this project is not affiliated with it.</p>
+</main>
+</div>
+</body>
+</html>

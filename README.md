@@ -15,6 +15,8 @@ GDS log (high-water marks, drops, cycle slips) to confirm or tighten those sugge
 Output formats: a terminal summary, JSON (for CI), and a self-contained, offline **interactive HTML report**. The report has a
 topology graph, queue, buffer-pool, ComQueue and rate-group views, a memory breakdown and all findings.
 
+**[User guide and live demo reports](https://vincewoo.github.io/fprime-sizer/)** (GitHub Pages).
+
 See [`examples/ref-report.html`](examples/ref-report.html) (F´'s upstream `Ref` deployment) and
 [`examples/ref-undersized-report.html`](examples/ref-undersized-report.html). The second one is `Ref` with deliberate sizing
 mistakes, analyzed together with **synthetic** telemetry ([`examples/synthetic-channel.log`](examples/synthetic-channel.log),
@@ -162,6 +164,24 @@ FPRIME_ROOT=/path/to/fprime pytest tests/test_fprime_ref.py
 ```
 
 The last command runs the integration test against upstream `Ref`.
+
+### Documentation site
+
+The user guide lives in `docs/` (plain HTML and CSS, no build step). The
+[`Publish docs`](.github/workflows/pages.yml) workflow deploys it to GitHub Pages on every push to `main` that touches
+`docs/`, `examples/` or `src/`, after regenerating the example reports from a pinned F´ commit with the current code.
+To preview it locally:
+
+```bash
+scripts/build-site.sh
+```
+
+```bash
+python -m http.server -d _site
+```
+
+Pass an F´ checkout to `scripts/build-site.sh` to regenerate the example reports as CI does.
+`node scripts/docs-screenshots.js` refreshes the report screenshots in `docs/assets/img/` (needs Playwright).
 
 Third-party JavaScript (Cytoscape.js, fcose, cose-base, layout-base; MIT) is vendored in
 `src/fprime_sizer/report/static/`. See `THIRD_PARTY_LICENSES.txt` there.
