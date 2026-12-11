@@ -176,6 +176,7 @@ class Finding:
     unit: str = ""
     rationale: str = ""
     evidence: str = "static"  # static | telemetry | static+telemetry
+    hint: str = ""  # ready-to-paste hints-file TOML that answers or accepts this finding
 
 
 @dataclass

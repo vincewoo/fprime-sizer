@@ -57,7 +57,8 @@ burst_cycles = 2                 # downlink cycles a ComQueue entry should absor
 
 [ignore]
 rules = ["Q002"]
-targets = ["Ref.SG1"]</code></pre>
+targets = ["Ref.SG1"]
+findings = ["Q005 Ref.comQueue"]</code></pre>
 
 <h2 id="top-level-settings">Top-level settings</h2>
 <div class="table-wrap"><table>
@@ -81,7 +82,14 @@ value comes out as unknown (<code>B005</code>), give it here.</p>
 
 <h2 id="ignore-accepted-findings"><code>[ignore]</code>: accepted findings</h2>
 <p><code>rules</code> drops all findings of the listed rule IDs; <code>targets</code> drops all findings about the
-listed instances or config keys. Keep this list short and reviewed: an ignored finding is not shown anywhere, including
+listed instances or config keys; <code>findings</code> drops one rule on one target, written <code>"RULE target"</code>,
+which is the safest way to accept a single finding.</p>
+<p>You rarely need to type these: every finding in the HTML report has a <strong>Copy hint</strong> button that copies
+a ready-made entry, an <code>[ignore]</code> line accepting that finding or, for an allocation size the tool could
+not work out, an <code>[alloc]</code> line with a placeholder to replace. A group of repeated findings has a button
+that copies one <code>[ignore]</code> entry for all of them. <code>-v</code> prints the same snippets in the terminal.
+Paste each entry under its section, merging with any section the file already has.</p>
+<p> Keep this list short and reviewed: an ignored finding is not shown anywhere, including
 the HTML report.</p>
 <nav class="pager"><a class="prev" href="telemetry.html"><small>Previous</small>Runtime telemetry</a><a class="next" href="ci.html"><small>Next</small>Using it in CI</a></nav>
 <p class="footer">fprime-sizer · <a href="https://github.com/vincewoo/fprime-sizer">source on GitHub</a> · Apache-2.0. F´ (F Prime) is NASA/JPL's open-source flight software framework; this project is not affiliated with it.</p>

@@ -87,7 +87,10 @@ burst_cycles = 2        # downlink cycles a ComQueue entry should absorb
 [ignore]
 rules = ["Q002"]
 targets = ["Ref.SG1"]
+findings = ["Q005 Ref.comQueue"]   # one rule on one target
 ```
+
+Every finding in the HTML report has a **Copy hint** button with a ready-made entry (`-v` prints them in the terminal).
 
 ## How sizes are estimated
 

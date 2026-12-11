@@ -71,6 +71,8 @@ def render(result: Result, console: Optional[Console] = None, verbose: bool = Fa
         con.print(Padding(Text(f.message), (0, 0, 0, 4)))
         if f.rationale and verbose:
             con.print(Padding(Text("basis: " + f.rationale, style="dim"), (0, 0, 0, 4)))
+        if f.hint and verbose:
+            con.print(Padding(Text("hint:\n" + f.hint, style="dim"), (0, 0, 0, 4)))
     con.print()
     con.print(f"Estimated static RAM for sized resources: [bold]{_bytes(mem['total'])}[/bold] ("
               + ", ".join(f"{k} {_bytes(v)}" for k, v in sorted(mem["by_category"].items(), key=lambda kv: -kv[1])) + ")")

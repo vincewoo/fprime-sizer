@@ -189,7 +189,57 @@
       ? `<div class="cs">${fmt(f.current)} <span class="arrow">→</span> <b>${fmt(f.suggested)}</b> ${esc(f.unit || "")}${before}</div>` : "<div></div>";
     const go = i != null ? ` clickable" data-fi="${i}" title="Open ${esc(f.target)} in the ${esc(TAB_LABEL[findingTab(f)] || "report")} tab` : "";
     return `<div class="finding${go}"><div>${sevBadge(f.severity)}${changeBadge(i)}<div class="meta">${esc(f.rule)} · ${esc(f.category)}${f.evidence !== "static" ? " · " + esc(f.evidence) : ""}</div></div>
-      <div><div class="ttl">${esc(f.title)} <span class="meta mono">${esc(f.target)}</span></div><div class="msg">${esc(f.message)}</div>${f.rationale ? `<div class="why">${esc(f.rationale)}</div>` : ""}</div>${cs}</div>`;
+      <div><div class="ttl">${esc(f.title)} <span class="meta mono">${esc(f.target)}</span></div><div class="msg">${esc(f.message)}</div>${f.rationale ? `<div class="why">${esc(f.rationale)}</div>` : ""}${hintHTML(f)}</div>${cs}</div>`;
+  }
+  // Hints-file snippet: copy it to answer (e.g. [alloc]) or accept ([ignore]) the finding.
+  function hintHTML(f) {
+    if (!f.hint) return "";
+    const kind = f.hint.startsWith("[ignore]") ? "Copy ignore hint" : "Copy hint";
+    return `<div class="hint-row"><button class="btn btn-xs copy-hint" data-hint="${esc(f.hint)}" title="Copy a hints-file entry for this finding">⧉ ${kind}</button>
+      <details class="hint-show"><summary>show</summary><pre class="mono">${esc(f.hint)}</pre></details></div>`;
+  }
+  async function copyHint(btn) {
+    const text = btn.dataset.hint;
+    let ok = false;
+    try { await navigator.clipboard.writeText(text); ok = true; } catch (e) {
+      // file:// pages may not get clipboard access: fall back to a selected textarea
+      const ta = document.createElement("textarea");
+      ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
+      document.body.appendChild(ta); ta.select();
+      try { ok = document.execCommand("copy"); } catch (e2) { ok = false; }
+      ta.remove();
+    }
+    const label = btn.textContent;
+    btn.textContent = ok ? "✓ Copied" : "Copy failed: use show";
+    setTimeout(() => { btn.textContent = label; }, 1500);
+  }
+  // Repeated findings (same rule and severity) collapse into one expandable group.
+  const GROUP_MIN = 3;
+  function groupedHTML(list) {
+    const groups = new Map();
+    for (const f of list) {
+      const k = f.rule + "|" + f.severity;
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push(f);
+    }
+    const done = new Set();
+    let h = "";
+    for (const f of list) {
+      const k = f.rule + "|" + f.severity;
+      if (done.has(k)) continue;
+      const g = groups.get(k);
+      if (g.length < GROUP_MIN) { h += findingHTML(f, D.findings.indexOf(f)); continue; }
+      done.add(k);
+      const changed = CMP ? g.filter((x) => changeOf(D.findings.indexOf(x)) !== "unchanged").length : 0;
+      const ids = g.map((x) => `${x.rule} ${x.target}`);
+      const all = `[ignore]   # accepted: ${g[0].title} (${g.length} findings)\nfindings = [\n` + ids.map((s) => `  ${JSON.stringify(s)},`).join("\n") + `\n]`;
+      h += `<details class="fgroup"><summary><div class="finding group-head"><div>${sevBadge(f.severity)}${changed ? `<span class="chg chg-changed">${changed} changed</span>` : ""}<div class="meta">${esc(f.rule)} · ${esc(f.category)}</div></div>
+        <div><div class="ttl">${esc(f.title)} <span class="count">× ${g.length}</span></div>
+        <div class="msg mono small">${g.slice(0, 6).map((x) => esc(short(x.target))).join(", ")}${g.length > 6 ? `, and ${g.length - 6} more` : ""}</div>
+        <div class="hint-row"><button class="btn btn-xs copy-hint" data-hint="${esc(all)}" title="Copy an [ignore] entry accepting all ${g.length}">⧉ Copy ignore hint for all ${g.length}</button></div></div><div></div></div></summary>
+        <div class="group-body">${g.map((x) => findingHTML(x, D.findings.indexOf(x))).join("")}</div></details>`;
+    }
+    return h;
   }
   function resolvedHTML(sev, cat) {
     if (!CMP) return "";
@@ -212,17 +262,22 @@
     const cats = [...new Set(D.findings.map((f) => f.category))].sort();
     $("#find-filters").innerHTML = ["error", "warning", "info"].map((s) => `<label><input type="checkbox" data-sev="${s}" checked> ${sevBadge(s)}</label>`).join("") +
       `<select id="f-cat"><option value="">All categories</option>${cats.map((c) => `<option>${esc(c)}</option>`).join("")}</select>` +
-      (CMP ? `<label><input type="checkbox" id="f-changed"> Changes only</label>` : "");
+      (CMP ? `<label><input type="checkbox" id="f-changed"> Changes only</label>` : "") +
+      `<label title="Collapse ${GROUP_MIN} or more findings of the same rule and severity"><input type="checkbox" id="f-group" checked> Group repeated findings</label>`;
     const draw = () => {
       const sev = new Set($$("#find-filters input[data-sev]").filter((x) => x.checked).map((x) => x.dataset.sev));
       const cat = $("#f-cat").value;
       const onlyChanged = CMP && $("#f-changed").checked;
       const list = D.findings.filter((f, i) => sev.has(f.severity) && (!cat || f.category === cat) && (!onlyChanged || changeOf(i) !== "unchanged"));
-      $("#findings").innerHTML = (list.length ? list.map((f) => findingHTML(f, D.findings.indexOf(f))).join("") : `<p class="hint">${D.findings.length ? "No findings match the filters." : "✓ No sizing findings."}</p>`)
+      const body = $("#f-group").checked ? groupedHTML(list) : list.map((f) => findingHTML(f, D.findings.indexOf(f))).join("");
+      $("#findings").innerHTML = (list.length ? body : `<p class="hint">${D.findings.length ? "No findings match the filters." : "✓ No sizing findings."}</p>`)
         + resolvedHTML(sev, cat);
     };
     $$("#find-filters input, #find-filters select").forEach((x) => x.addEventListener("change", draw));
     $("#findings").addEventListener("click", (ev) => {
+      const btn = ev.target.closest(".copy-hint");
+      if (btn) { ev.preventDefault(); ev.stopPropagation(); copyHint(btn); return; }
+      if (ev.target.closest(".hint-show, .group-head")) return;
       const row = ev.target.closest(".finding[data-fi]");
       if (row && !window.getSelection().toString()) jumpTo(D.findings[Number(row.dataset.fi)]);
     });

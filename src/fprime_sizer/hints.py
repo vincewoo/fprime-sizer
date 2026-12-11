@@ -17,6 +17,7 @@ Example ``sizer-hints.toml``::
     [ignore]
     rules = ["Q002"]
     targets = ["Ref.SG1"]
+    findings = ["Q005 LdApp.imgDpAcc"]   # one rule on one target ("RULE target")
 """
 
 from __future__ import annotations
@@ -45,6 +46,7 @@ class Options:
     alloc: dict[str, int] = field(default_factory=dict)
     ignore_rules: set[str] = field(default_factory=set)
     ignore_targets: set[str] = field(default_factory=set)
+    ignore_findings: set[tuple[str, str]] = field(default_factory=set)  # (rule, target)
     hints_file: Optional[str] = None
 
 
@@ -67,4 +69,9 @@ def load_hints(path: Optional[str], opts: Optional[Options] = None) -> Options:
     ign = data.get("ignore", {})
     opts.ignore_rules |= set(ign.get("rules", []))
     opts.ignore_targets |= set(ign.get("targets", []))
+    for entry in ign.get("findings", []):
+        rule, _, target = str(entry).strip().partition(" ")
+        if not rule or not target.strip():
+            raise ValueError(f'{path}: [ignore] findings entry {entry!r} must be "RULE target", e.g. "Q005 App.comp"')
+        opts.ignore_findings.add((rule, target.strip()))
     return opts

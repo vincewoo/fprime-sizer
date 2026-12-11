@@ -84,6 +84,20 @@ table.t tr.clickable:hover td { background: var(--surface-2); }
 .status { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; font-size: 12.5px; }
 .finding { display: grid; grid-template-columns: 100px 1fr auto; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--grid); }
 .finding:last-child { border-bottom: none; }
+/* Hints-file snippets */
+.btn-xs { padding: 1px 8px; font-size: 12px; }
+.hint-row { display: flex; gap: 10px; align-items: baseline; margin-top: 5px; flex-wrap: wrap; }
+.hint-show summary { cursor: pointer; color: var(--text-secondary); font-size: 12px; }
+.hint-show pre { margin: 4px 0 0; padding: 6px 8px; background: var(--surface-2); border-radius: 6px; white-space: pre-wrap; }
+/* Grouped findings */
+details.fgroup { border-bottom: 1px solid var(--grid); }
+details.fgroup > summary { list-style: none; cursor: pointer; }
+details.fgroup > summary::-webkit-details-marker { display: none; }
+details.fgroup > summary .finding { border-bottom: none; padding-left: 6px; padding-right: 6px; }
+details.fgroup > summary .ttl::before { content: "▸ "; color: var(--text-secondary); }
+details.fgroup[open] > summary .ttl::before { content: "▾ "; }
+.fgroup .count { color: var(--text-secondary); font-weight: 500; margin-left: 4px; }
+.group-body { margin-left: 22px; border-left: 2px solid var(--grid); padding-left: 10px; }
 /* Inputs with uncommitted changes */
 .dirty-banner { margin: 0 0 16px; padding: 10px 14px; border: 1px solid var(--status-warning); border-radius: 10px; background: var(--surface-1); }
 .dirty { color: var(--status-serious); }

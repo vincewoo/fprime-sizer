@@ -7,6 +7,7 @@ import sys
 from typing import Optional, Sequence
 
 from rich.console import Console
+from rich.markup import escape
 
 from . import __version__, baseline, provenance, telemetry
 from .analysis import analyze
@@ -71,7 +72,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 err.print(f"[yellow]warning:[/] baseline {args.baseline} is topology {other}, this run is {dep.topology}")
             result.comparison = baseline.compare(result.findings, base, args.baseline)
     except (FppError, FileNotFoundError, ValueError) as e:
-        err.print(f"[bold red]error:[/] {e}")
+        err.print("[bold red]error:[/]", escape(str(e)))
         return 2
 
     if not args.quiet:

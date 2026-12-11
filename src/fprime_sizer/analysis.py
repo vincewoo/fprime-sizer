@@ -34,6 +34,22 @@ BUFFER_CONSUMERS = {
 }
 
 
+def _toml_str(s: str) -> str:
+    return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def alloc_hint(allocator: str, cap: Optional[int]) -> str:
+    """[alloc] entry for an allocator whose request size is unknown; the value is a placeholder to replace."""
+    guess = f"{cap}" if cap else "1024"
+    return (f"[alloc]   # largest buffer {allocator} requests, in bytes (replace the placeholder)\n"
+            f"{_toml_str(allocator)} = {guess}")
+
+
+def ignore_hint(f: Finding) -> str:
+    """[ignore] entry that accepts exactly this finding (this rule on this target)."""
+    return f"[ignore]   # accepted: {f.title}\nfindings = [{_toml_str(f.rule + ' ' + f.target)}]"
+
+
 def nice(n: float) -> int:
     """Round a count up to a value a person would write."""
     n = max(1, math.ceil(n - 1e-9))
@@ -74,9 +90,12 @@ class _Analyzer:
 
     # ------------------------------------------------------------------ helpers
     def find(self, rule: str, severity: str, category: str, target: str, title: str, message: str, **kw: Any) -> None:
-        if rule in self.opts.ignore_rules or target in self.opts.ignore_targets:
+        if rule in self.opts.ignore_rules or target in self.opts.ignore_targets or (rule, target) in self.opts.ignore_findings:
             return
-        self.r.findings.append(Finding(rule, severity, category, target, title, message, **kw))
+        f = Finding(rule, severity, category, target, title, message, **kw)
+        if not f.hint:
+            f.hint = ignore_hint(f)
+        self.r.findings.append(f)
 
     def item(self, **kw: Any) -> SizingItem:
         it = SizingItem(**kw)
@@ -491,7 +510,8 @@ class _Analyzer:
                                   current=total_bufs, suggested=nice(held[a][0] * self.opts.margin), unit="buffers")
                     self.find("B005", "info", "buffer", pool.instance, "Allocation size unknown",
                               f"{a} allocates from {pool.instance} but its request size is not modelled ({why}). "
-                              f"The largest bin ({max(known) if known else '?'} B) caps the size it can get.")
+                              f"The largest bin ({max(known) if known else '?'} B) caps the size it can get.",
+                              hint=alloc_hint(a, max(known) if known else None))
                     continue
                 fits = sum(b.count or 0 for b in bins if b.size is not None and b.size >= req)
                 if fits == 0:
@@ -751,7 +771,8 @@ class _Analyzer:
                 elif size is None:
                     self.find("M004", "info", "memory", inst.name, "StaticMemory request size unknown",
                               f"{client} allocates from {inst.short} but its request size is not modelled ({why}); "
-                              f"the block is {block if block is not None else '?'} B.")
+                              f"the block is {block if block is not None else '?'} B.",
+                              hint=alloc_hint(client, block))
             total = (block or 0) * (n if n is not None else len(used))
             largest = max((s for s, _ in reqs.values() if s), default=None)
             sugg = round_bytes(largest, 8) if largest else None
