@@ -1,0 +1,53 @@
+"""JSON serialization of an analysis result (also the data behind the HTML report)."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import asdict
+from typing import Any
+
+from .. import __version__
+from ..analysis import Result, memory_summary
+
+
+def to_dict(result: Result) -> dict[str, Any]:
+    dep = result.deployment
+    tel = result.telemetry
+    return {
+        "tool": {"name": "fprime-sizer", "version": __version__},
+        "deployment": {
+            "name": dep.name,
+            "topology": dep.topology,
+            "deployment_dir": dep.deployment_dir,
+            "fprime_root": dep.fprime_root,
+            "fpp_files": dep.fpp_files,
+            "base_rate_hz": dep.base_rate_hz,
+            "base_rate_assumed": dep.base_rate_assumed,
+            "notes": dep.notes,
+        },
+        "options": {
+            "margin": result.options.margin,
+            "event_burst": result.options.event_burst,
+            "burst_cycles": result.options.burst_cycles,
+            "hints_file": result.options.hints_file,
+        },
+        "summary": result.counts(),
+        "memory": {**memory_summary(result), "entries": result.memory},
+        "findings": [asdict(f) for f in result.findings],
+        "items": [asdict(i) for i in result.items],
+        "queue_models": result.queue_models,
+        "instances": [asdict(i) for i in dep.instances.values()],
+        "connections": [asdict(c) for c in dep.connections],
+        "pools": [asdict(p) for p in dep.pools],
+        "comqueues": [asdict(c) for c in dep.comqueues],
+        "rate_groups": [asdict(r) for r in dep.rate_groups],
+        "constants": dep.constants,
+        "config": dep.config,
+        "config_sources": dep.config_sources,
+        "telemetry": None if not tel else {"sources": tel.sources, "lines": tel.lines, "channels": len(tel.channels)},
+    }
+
+
+def write(result: Result, path: str) -> None:
+    with open(path, "w") as fh:
+        json.dump(to_dict(result), fh, indent=2, default=str)

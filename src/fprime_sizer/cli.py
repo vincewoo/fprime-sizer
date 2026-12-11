@@ -1,0 +1,85 @@
+"""Command line interface: ``fprime-sizer analyze <deployment-dir>``."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from typing import Optional, Sequence
+
+from rich.console import Console
+
+from . import __version__, telemetry
+from .analysis import analyze
+from .fpp_loader import FppError, load
+from .hints import Options, load_hints
+from .project import discover
+from .report import html, json_out, text
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="fprime-sizer", description="Analyze queue, buffer and table sizing of an F´ deployment.")
+    p.add_argument("--version", action="version", version=f"fprime-sizer {__version__}")
+    sub = p.add_subparsers(dest="command", required=True)
+    a = sub.add_parser("analyze", help="analyze a deployment")
+    a.add_argument("deployment", help="deployment directory (the one holding Top/)")
+    a.add_argument("--topology", help="qualified topology name, if the deployment defines several")
+    a.add_argument("--fprime-root", help="F´ framework checkout (default: from settings.ini or lib/fprime)")
+    a.add_argument("--project-root", help="project root (default: from settings.ini)")
+    a.add_argument("--config-dir", help="project config dir overriding F´ default/config")
+    a.add_argument("--lib", action="append", default=[], help="extra library directory with FPP (repeatable)")
+    a.add_argument("--exclude", action="append", default=[], help="glob of .fpp files to skip (repeatable)")
+    a.add_argument("--fpp", action="append", default=[], help="extra .fpp file to include (repeatable)")
+    a.add_argument("--telemetry", "-t", action="append", default=[], help="GDS log dir or channel.log/CSV file (repeatable)")
+    a.add_argument("--hints", help="TOML hints file refining the sizing model")
+    a.add_argument("--margin", type=float, help="safety factor applied to estimates (default 1.25)")
+    a.add_argument("--base-rate-hz", type=float, help="rate of the rate group driver tick (default: assume 1 Hz)")
+    a.add_argument("--html", metavar="FILE", help="write an interactive HTML report")
+    a.add_argument("--json", metavar="FILE", help="write the full analysis as JSON")
+    a.add_argument("--fail-on", choices=["error", "warning", "never"], default="error",
+                   help="exit non-zero when findings of this severity or worse exist (default: error)")
+    a.add_argument("-v", "--verbose", action="store_true", help="print every sized item, not only findings")
+    a.add_argument("-q", "--quiet", action="store_true", help="no terminal report")
+    return p
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    args = build_parser().parse_args(argv)
+    con = Console(stderr=False)
+    err = Console(stderr=True)
+    try:
+        opts = load_hints(args.hints, Options())
+        if args.margin is not None:
+            opts.margin = args.margin
+        if args.base_rate_hz is not None:
+            opts.base_rate_hz = args.base_rate_hz
+        layout = discover(args.deployment, args.fprime_root, args.project_root, args.config_dir, args.lib)
+        if layout.fprime_root is None:
+            err.print("[yellow]warning:[/] F´ framework not found; pass --fprime-root (analysis will likely fail)")
+        dep = load(layout, args.topology, args.exclude, args.fpp)
+        tel = telemetry.load(args.telemetry) if args.telemetry else None
+        result = analyze(dep, opts, tel)
+    except (FppError, FileNotFoundError, ValueError) as e:
+        err.print(f"[bold red]error:[/] {e}")
+        return 2
+
+    if not args.quiet:
+        text.render(result, con, verbose=args.verbose)
+    if args.json:
+        json_out.write(result, args.json)
+        if not args.quiet:
+            con.print(f"JSON written to {args.json}")
+    if args.html:
+        html.write(result, args.html)
+        if not args.quiet:
+            con.print(f"HTML report written to {args.html}")
+
+    counts = result.counts()
+    if args.fail_on == "error" and counts["error"]:
+        return 1
+    if args.fail_on == "warning" and (counts["error"] or counts["warning"]):
+        return 1
+    return 0
+
+
+if __name__ == "__main__":  # pragma: no cover
+    sys.exit(main())

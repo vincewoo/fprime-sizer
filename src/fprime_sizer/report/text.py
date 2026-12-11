@@ -1,0 +1,86 @@
+"""Terminal report."""
+
+from __future__ import annotations
+
+from typing import Optional
+
+from rich.console import Console
+from rich.padding import Padding
+from rich.table import Table
+from rich.text import Text
+
+from ..analysis import Result, memory_summary
+
+SEV_STYLE = {"error": "bold red", "warning": "yellow", "info": "cyan"}
+SEV_ICON = {"error": "✖ ERROR", "warning": "▲ WARN ", "info": "ⓘ INFO "}
+STATUS_STYLE = {"low": "red", "high": "cyan", "ok": "green", "unknown": "dim"}
+
+
+def _bytes(n: Optional[int]) -> str:
+    if n is None:
+        return "-"
+    if n < 1024:
+        return f"{n} B"
+    if n < 1024 * 1024:
+        return f"{n / 1024:.1f} KiB"
+    return f"{n / 1024 / 1024:.2f} MiB"
+
+
+def _v(x) -> str:
+    if x is None:
+        return "-"
+    if isinstance(x, float):
+        return f"{x:g}"
+    return str(x)
+
+
+def render(result: Result, console: Optional[Console] = None, verbose: bool = False) -> None:
+    con = console or Console()
+    dep = result.deployment
+    c = result.counts()
+    mem = memory_summary(result)
+    con.print(f"[bold]fprime-sizer[/bold]  topology [bold]{dep.topology}[/bold]  "
+              f"({len(dep.instances)} instances, {len(dep.connections)} connections, {dep.fpp_files} FPP files)")
+    if result.telemetry:
+        con.print(f"telemetry: {result.telemetry.lines} samples of {len(result.telemetry.channels)} channels")
+    for n in dep.notes:
+        con.print(f"[dim]note: {n}[/dim]")
+    if verbose:
+        _items(con, result)
+    con.print()
+    if not result.findings:
+        con.print("[green]✓ No sizing findings.[/green]")
+    for f in result.findings:
+        head = Text()
+        head.append(SEV_ICON[f.severity], style=SEV_STYLE[f.severity])
+        head.append(f" {f.rule} ", style="bold")
+        head.append(f.target, style="bold")
+        head.append(f"  {f.title}")
+        if f.current is not None or f.suggested is not None:
+            head.append(f"  [{_v(f.current)} → {_v(f.suggested)}{(' ' + f.unit) if f.unit else ''}]", style="bold")
+        if f.evidence != "static":
+            head.append(f"  ({f.evidence})", style="dim")
+        con.print(head)
+        con.print(Padding(Text(f.message), (0, 0, 0, 4)))
+        if f.rationale and verbose:
+            con.print(Padding(Text("basis: " + f.rationale, style="dim"), (0, 0, 0, 4)))
+    con.print()
+    con.print(f"Estimated static RAM for sized resources: [bold]{_bytes(mem['total'])}[/bold] ("
+              + ", ".join(f"{k} {_bytes(v)}" for k, v in sorted(mem["by_category"].items(), key=lambda kv: -kv[1])) + ")")
+    con.print(f"[bold red]{c['error']} error(s)[/], [yellow]{c['warning']} warning(s)[/], [cyan]{c['info']} info[/]")
+
+
+def _items(con: Console, result: Result) -> None:
+    titles = {"queue": "Component queues", "buffer-pool": "Buffer pools", "comqueue": "ComQueue entries", "table": "Config tables"}
+    for cat, title in titles.items():
+        rows = [i for i in result.items if i.category == cat]
+        if not rows:
+            continue
+        t = Table(title=title, expand=True)
+        for col, kw in (("Item", {}), ("Current", {"justify": "right"}), ("Needed", {"justify": "right"}),
+                        ("Suggested", {"justify": "right"}), ("Status", {}), ("Memory", {"justify": "right"}), ("Basis", {"ratio": 2})):
+            t.add_column(col, **kw)
+        for i in rows:
+            t.add_row(i.label, _v(i.current), _v(i.needed), _v(i.suggested), f"[{STATUS_STYLE.get(i.status, '')}]{i.status}[/]",
+                      _bytes(i.memory_current), i.basis)
+        con.print(t)

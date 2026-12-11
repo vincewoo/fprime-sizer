@@ -1,0 +1,615 @@
+"""Build a :class:`~fprime_sizer.model.Deployment` from FPP sources.
+
+This is the only module that uses the ``fpp`` bindings (package
+``fprime-fpp-python``), so changes there stay in one place.
+"""
+
+from __future__ import annotations
+
+import math
+from pathlib import Path
+from typing import Any, Iterable, Optional
+
+from . import config_headers, cppexpr
+from .model import AsyncPort, BufferBin, BufferPool, ComQueueConfig, ComQueueEntry, Connection, Deployment, Instance, RateGroup
+from .project import ProjectLayout, collect_cpp_files, collect_fpp_files
+
+PATTERN_GRAPHS = {"Command", "CommandRegistration", "CommandResponse", "Events", "TextEvents", "Telemetry", "Parameters", "Time", "Health"}
+
+# FPP constants surfaced in the report and used by the rules.
+FPP_CONSTANTS = [
+    "FW_COM_BUFFER_MAX_SIZE", "FW_CMD_ARG_BUFFER_MAX_SIZE", "FW_LOG_BUFFER_MAX_SIZE", "FW_TLM_BUFFER_MAX_SIZE",
+    "FW_PARAM_BUFFER_MAX_SIZE", "FW_FILE_BUFFER_MAX_SIZE", "FW_SM_SIGNAL_BUFFER_MAX_SIZE", "FW_LOG_STRING_MAX_SIZE",
+    "FW_CMD_STRING_MAX_SIZE", "FW_TLM_STRING_MAX_SIZE", "FW_PARAM_STRING_MAX_SIZE", "FW_FIXED_LENGTH_STRING_SIZE",
+    "FW_INTERNAL_INTERFACE_STRING_MAX_SIZE", "FW_QUEUE_SIMPLE_QUEUE_ENTRIES", "ComQueueComPorts", "ComQueueBufferPorts",
+    "CmdDispatcherSequencePorts", "CmdDispatcherComponentCommandPorts", "HealthPingPorts", "Svc.Ccsds.TmDataFieldSize",
+    "ComCfg.AosMaxFrameFixedSize", "ComCfg.TmFrameFixedSize", "ComCfg.TcMaxFrameFixedSize",
+]
+
+# Serialized sizes of FPP abstract types (C++ classes), as F´ serializes them.
+# Values that depend on FPP constants are given as (constant, extra bytes).
+ABSTRACT_SIZES: dict[str, Any] = {
+    "Fw.ComBuffer": ("FW_COM_BUFFER_MAX_SIZE", 2),
+    "Fw.CmdArgBuffer": ("FW_CMD_ARG_BUFFER_MAX_SIZE", 2),
+    "Fw.LogBuffer": ("FW_LOG_BUFFER_MAX_SIZE", 2),
+    "Fw.TlmBuffer": ("FW_TLM_BUFFER_MAX_SIZE", 2),
+    "Fw.ParamBuffer": ("FW_PARAM_BUFFER_MAX_SIZE", 2),
+    "Fw.SmSignalBuffer": ("FW_SM_SIGNAL_BUFFER_MAX_SIZE", 2),
+    "Fw.Time": 11,  # time base (2) + context (1) + seconds (4) + microseconds (4)
+    "Fw.Buffer": 24,  # approx: data pointer + size + context
+    "Fw.TlmPacket": ("FW_COM_BUFFER_MAX_SIZE", 2),
+}
+
+TIME_SIZE = 11
+
+
+class FppError(RuntimeError):
+    pass
+
+
+def _import_fpp():
+    try:
+        import fpp  # type: ignore
+    except ImportError as e:  # pragma: no cover - import guard
+        raise FppError("The 'fpp' module is missing: pip install fprime-fpp-python") from e
+    return fpp
+
+
+def _enum_name(v: Any) -> str:
+    s = str(v)
+    return s.split(".")[-1].strip("<>").lower()
+
+
+class _Loader:
+    def __init__(self, model: Any, layout: ProjectLayout):
+        self.m = model
+        self.a = model.analysis
+        self.layout = layout
+        self.notes: list[str] = []
+        self._const_cache: dict[str, Optional[int]] = {}
+        self.header_values: dict[str, int] = {}
+
+    # ------------------------------------------------------------------ values
+    def value_of_symbol(self, sym: Any) -> Optional[int]:
+        if sym is None:
+            return None
+        cls = type(sym).__name__
+        v = self.a.value_map.get(sym.node_id)
+        if v is not None:
+            val = getattr(v, "value", None)
+            if isinstance(val, tuple):  # enum constant (name, int)
+                return int(val[1])
+            if isinstance(val, bool):
+                return int(val)
+            if isinstance(val, int):
+                return val
+            if isinstance(val, float):
+                return int(val)
+        if cls == "EnumConstant":
+            try:
+                return int(str(v).split(",")[1].split(")")[0])
+            except Exception:
+                return None
+        return None
+
+    def lookup_int(self, name: str, scopes: Iterable[str] = ()) -> Optional[int]:
+        name = name.replace("::", ".").lstrip(".")
+        key = name + "|" + ",".join(scopes)
+        if key in self._const_cache:
+            return self._const_cache[key]
+        result = None
+        candidates = [name] + [f"{s}.{name}" for s in scopes if s]
+        for cand in candidates:
+            if cand.endswith(".NUM_CONSTANTS"):
+                result = self._enum_count(cand[: -len(".NUM_CONSTANTS")])
+            else:
+                try:
+                    sym = self.m.lookup(cand)
+                except Exception:
+                    sym = None
+                result = self.value_of_symbol(sym)
+            if result is not None:
+                break
+        if result is None:
+            short = name.split(".")[-1]
+            if short in self.header_values:
+                result = self.header_values[short]
+        self._const_cache[key] = result
+        return result
+
+    def _enum_count(self, name: str) -> Optional[int]:
+        try:
+            sym = self.m.lookup(name)
+        except Exception:
+            return None
+        if sym is None or type(sym).__name__ != "EnumType":
+            return None
+        node = getattr(sym, "definition", None) or getattr(sym, "node", None)
+        consts = getattr(node, "constants", None)
+        if consts is not None:
+            return len(consts)
+        try:
+            return len([c for c in node.children if type(c).__name__ == "DefEnumConstant"])
+        except Exception:
+            return None
+
+    def resolver(self, scopes: Iterable[str]):
+        scopes = list(scopes)
+        return lambda name: self.lookup_int(name, scopes)
+
+    # ------------------------------------------------------------------ types
+    def type_size(self, t: Any) -> Optional[int]:
+        if t is None:
+            return None
+        try:
+            return int(t.serialized_size)
+        except Exception:
+            pass
+        sym = getattr(t, "def_symbol", None)
+        qn = getattr(sym, "qualified_name", None) or str(t)
+        spec = ABSTRACT_SIZES.get(qn)
+        if spec is None:
+            short = qn.split(".")[-1]
+            spec = next((v for k, v in ABSTRACT_SIZES.items() if k.split(".")[-1] == short), None)
+        if isinstance(spec, int):
+            return spec
+        if isinstance(spec, tuple):
+            base = self.lookup_int(spec[0])
+            return None if base is None else base + spec[1]
+        return None
+
+    def params_size(self, params: Iterable[Any], string_cap: Optional[int] = None) -> Optional[int]:
+        """Serialized size of a parameter list.
+
+        ``string_cap``: F´ truncates string arguments of events (FW_LOG_STRING_MAX_SIZE)
+        and telemetry (FW_TLM_STRING_MAX_SIZE) when it serializes them.
+        """
+        total = 0
+        for p in params:
+            tn = getattr(p, "type_name", None)
+            t = getattr(tn, "resolved_type", None) if tn is not None else None
+            s = self.type_size(t)
+            if string_cap is not None and type(t).__name__ == "String":
+                declared = getattr(t, "value", None) or self.lookup_int("FW_FIXED_LENGTH_STRING_SIZE") or string_cap
+                s = min(declared, string_cap) + 2
+            if s is None:
+                return None
+            total += s
+        return total
+
+    def alias_size(self, name: str, default: int) -> int:
+        try:
+            sym = self.m.lookup(name)
+            t = self.a.type_map.get(sym.node_id)
+            return int(t.serialized_size)
+        except Exception:
+            return default
+
+    # ------------------------------------------------------------------ ports
+    def port_type_name(self, pi: Any) -> str:
+        t = getattr(pi, "type", None)
+        d = getattr(t, "definition", None)
+        if d is not None:
+            sym = self.a.symbol_map.get(d.node_id)
+            if sym is not None:
+                return sym.qualified_name
+            return d.name
+        return "serial" if t is not None else "special"
+
+    def port_carries_buffer(self, pi: Any) -> bool:
+        t = getattr(pi, "type", None)
+        d = getattr(t, "definition", None)
+        if d is None:
+            return False
+        for p in d.params:
+            rt = getattr(p.type_name, "resolved_type", None)
+            sym = getattr(rt, "def_symbol", None)
+            if sym is not None and getattr(sym, "qualified_name", "") == "Fw.Buffer":
+                return True
+        return False
+
+    def port_kind(self, pi: Any) -> tuple[str, Optional[str], Optional[int]]:
+        """(kind, queue_full, priority) for a port instance."""
+        cls = type(pi).__name__
+        if cls == "Internal":
+            return "async", _enum_name(pi.queue_full), pi.priority
+        if cls == "General":
+            k = pi.kind
+            name = _enum_name(k)
+            if "async" in name:
+                return "async", _enum_name(getattr(k, "queue_full", "assert")), getattr(k, "priority", None)
+            if "guarded" in name:
+                return "guarded", None, None
+            if "sync" in name:
+                return "sync", None, None
+            return "output", None, None
+        if cls == "Special":
+            return ("async" if pi.is_async_input else "special"), (_enum_name(pi.queue_full) if pi.queue_full is not None else None), pi.priority
+        return "unknown", None, None
+
+
+def load(layout: ProjectLayout, topology: Optional[str] = None, excludes: Iterable[str] = (), extra_fpp: Iterable[str] = ()) -> Deployment:
+    fpp = _import_fpp()
+    files = collect_fpp_files(layout, excludes, extra_fpp)
+    if not files:
+        raise FppError(f"No .fpp files found for {layout.deployment_dir}")
+    model = fpp.analyze([str(f) for f in files])
+    if model.has_errors:
+        diags = [str(d) for d in model.diagnostics][:12]
+        raise FppError(
+            f"FPP analysis of {len(files)} files reported {model.error_count} error(s). First diagnostics:\n  "
+            + "\n  ".join(diags)
+            + "\nUse --exclude to drop unrelated .fpp files, or --fprime-root/--config-dir to point at the right sources."
+        )
+    ld = _Loader(model, layout)
+
+    # C++ config headers (their values can reference FPP constants, and vice versa for phase code)
+    header_values, header_sources = config_headers.read_config(layout.config_search_dirs(), lambda n: ld.lookup_int(n))
+    ld.header_values = header_values
+
+    top = _select_topology(model, layout, topology)
+    dep = Deployment(
+        name=top.qualified_name.split(".")[-1],
+        topology=top.qualified_name,
+        deployment_dir=str(layout.deployment_dir),
+        fprime_root=str(layout.fprime_root) if layout.fprime_root else None,
+        fpp_files=len(files),
+    )
+    dep.notes += layout.notes
+    for name in FPP_CONSTANTS:
+        v = ld.lookup_int(name)
+        if v is not None:
+            dep.constants[name] = v
+    dep.config = {k: v for k, v in header_values.items() if k in config_headers.KNOWN_KEYS or k.startswith(("CMD_", "TLMCHAN", "PRMDB", "BUFFERMGR", "FILEDOWNLINK", "TELEM_ID"))}
+    dep.config_sources = {k: header_sources.get(k, "") for k in dep.config}
+
+    cpp_text = ""
+    for f in collect_cpp_files(layout):
+        try:
+            cpp_text += "\n" + cppexpr.strip_comments(f.read_text(errors="ignore"))
+        except OSError:
+            pass
+
+    enum_size = ld.alias_size("FwEnumStoreType", 4)
+    index_size = ld.alias_size("FwIndexType", 2)
+    chan_id_size = ld.alias_size("FwChanIdType", 4)
+    opcode_size = ld.alias_size("FwOpcodeType", 4)
+
+    # ---------------------------------------------------------------- instances
+    for ci in top.component_instance_map:
+        comp = ci.component
+        kind = _enum_name(comp.node.kind) if comp is not None else "passive"
+        kind = "active" if "active" in kind else "queued" if "queued" in kind else "passive"
+        qn = ci.qualified_name
+        inst = Instance(
+            name=qn,
+            component=comp.symbol.qualified_name if comp is not None else "?",
+            kind=kind,
+            group=qn.rsplit(".", 1)[0] if "." in qn else dep.name,
+            queue_size=ci.queue_size,
+            stack_size=ci.stack_size,
+            priority=ci.priority,
+            cpu=ci.cpu if (ci.cpu is not None and ci.cpu >= 0) else None,
+        )
+        try:
+            inst.location = ci.node.location.display
+        except Exception:
+            pass
+        for spec in ci.node.init_specs:
+            v = spec.phase.resolved_value
+            phase = str(getattr(v, "value", ("phase",))[0]) if v is not None else "phase"
+            inst.phase_code[phase] = (inst.phase_code.get(phase, "") + "\n" + spec.code).strip()
+        if comp is not None:
+            _fill_component(ld, inst, comp, enum_size, index_size, chan_id_size, opcode_size)
+        dep.instances[qn] = inst
+
+    # ---------------------------------------------------------------- connections
+    from_nums = _safe_map(lambda: top.from_port_number_map)
+    to_nums = _safe_map(lambda: top.to_port_number_map)
+    for graph, conns in top.connection_map.items():
+        for c in conns:
+            src_ep = _underlying(c.from_)
+            dst_ep = _underlying(c.to)
+            src_pi = src_ep.port.port_instance
+            dst_pi = dst_ep.port.port_instance
+            src_name = src_ep.port.interface_instance.qualified_name
+            dst_name = dst_ep.port.interface_instance.qualified_name
+            dkind, qfull, _ = ld.port_kind(dst_pi)
+            dep.connections.append(
+                Connection(
+                    src=src_name,
+                    src_port=src_pi.unqualified_name,
+                    src_index=_num(c.from_, from_nums.get(c)),
+                    dst=dst_name,
+                    dst_port=dst_pi.unqualified_name,
+                    dst_index=_num(c.to, to_nums.get(c)),
+                    port_type=ld.port_type_name(dst_pi) if type(dst_pi).__name__ != "Special" else ld.port_type_name(src_pi),
+                    dst_kind=dkind,
+                    queue_full=qfull,
+                    graph=graph,
+                    pattern=graph in PATTERN_GRAPHS,
+                    carries_buffer=ld.port_carries_buffer(dst_pi) or ld.port_carries_buffer(src_pi),
+                )
+            )
+
+    # ---------------------------------------------------------------- C++ calls (configure/setup/...)
+    for inst in dep.instances.values():
+        code = "\n".join(inst.phase_code.values())
+        calls: dict[str, list[list[str]]] = {}
+        for method in ("configure", "setup", "allocateQueue", "configureRecv", "configureSend", "open", "startTimer"):
+            found = cppexpr.find_calls(code, inst.name.replace(".", "::"), method) + cppexpr.find_calls(cpp_text, inst.name.replace(".", "::"), method)
+            if found:
+                calls[method] = found
+        scopes = cppexpr.using_namespaces(code) + _scopes_for(inst.name)
+        inst.settings["scopes"] = scopes
+        if calls:
+            inst.settings["calls"] = calls
+            res = ld.resolver(scopes)
+            resolved = {}
+            for arglists in calls.values():
+                for args in arglists:
+                    for arg in args:
+                        v = cppexpr.evaluate(arg, res)
+                        if v is not None:
+                            resolved[arg] = v
+            inst.settings["resolved_args"] = resolved
+    for struct in ("Svc.FprimeProtocol.FrameHeader", "Svc.FprimeProtocol.FrameTrailer"):
+        size = ld.alias_size(struct, -1)
+        if size >= 0:
+            dep.constants[struct + ".SIZE"] = size
+
+    dep.pools = [_buffer_pool(ld, dep, inst, cpp_text) for inst in dep.by_component("Svc.BufferManager")]
+    dep.comqueues = [_comqueue(ld, dep, inst) for inst in dep.by_component("Svc.ComQueue")]
+    dep.rate_groups = _rate_groups(ld, dep, cpp_text)
+
+    # telemetry packet sets
+    try:
+        for d in ld.a.dictionary_map.values():
+            for name, ps in d.tlm_packet_set_map.items():
+                dep.tlm_packet_sets[name] = len(ps.packet_map)
+    except Exception:
+        pass
+
+    dep.notes += ld.notes
+    return dep
+
+
+# ---------------------------------------------------------------------- helpers
+def _safe_map(fn):
+    try:
+        return dict(fn())
+    except Exception:
+        return {}
+
+
+def _underlying(ep):
+    try:
+        u = ep.underlying_endpoint
+        return u if u is not None else ep
+    except Exception:
+        return ep
+
+
+def _num(ep, mapped):
+    if mapped is not None:
+        return int(mapped)
+    try:
+        n = ep.port_number
+        return None if n is None else int(n)
+    except Exception:
+        return None
+
+
+def _scopes_for(qualified: str) -> list[str]:
+    parts = qualified.split(".")[:-1]
+    return [".".join(parts[: i + 1]) for i in range(len(parts))][::-1]
+
+
+def _select_topology(model, layout: ProjectLayout, name: Optional[str]):
+    a = model.analysis
+    tops = list(a.topology_map.values())
+    if name:
+        for t in tops:
+            if t.qualified_name == name or t.qualified_name.split(".")[-1] == name:
+                return t
+        raise FppError(f"Topology '{name}' not found. Available: {', '.join(sorted(t.qualified_name for t in tops))}")
+    imported: set[str] = set()
+    for t in tops:
+        for s in t.imported_topology_symbols:
+            imported.add(s.qualified_name)
+    dep = str(layout.deployment_dir)
+    roots = [t for t in tops if t.qualified_name not in imported]
+    local = []
+    for t in roots:
+        try:
+            if t.node.location.uri.startswith(dep):
+                local.append(t)
+        except Exception:
+            pass
+    cands = local or roots
+    if len(cands) == 1:
+        return cands[0]
+    # Prefer the topology of an FPP system, then the largest.
+    systems = {s.topology.qualified_name for s in a.system_map.values()} if a.system_map else set()
+    sys_c = [t for t in cands if t.qualified_name in systems]
+    if len(sys_c) == 1:
+        return sys_c[0]
+    if not cands:
+        raise FppError("No topology found in the FPP sources")
+    best = max(cands, key=lambda t: len(t.component_instance_map))
+    return best
+
+
+def _fill_component(ld: _Loader, inst: Instance, comp, enum_size: int, index_size: int, chan_id_size: int, opcode_size: int) -> None:
+    sizes = []
+    for name, pi in comp.port_map.items():
+        cls = type(pi).__name__
+        if cls == "Internal":
+            s = ld.params_size(pi.node.params)
+            inst.async_ports.append(AsyncPort(name, "internal", "internal", 1, _enum_name(pi.queue_full), pi.priority, s))
+            sizes.append(s)
+        elif pi.is_async_input:
+            kind, qfull, prio = ld.port_kind(pi)
+            d = getattr(pi.type, "definition", None)
+            s = ld.params_size(d.params) if d is not None else ld.lookup_int("FW_COM_BUFFER_MAX_SIZE")
+            ptype = ld.port_type_name(pi)
+            inst.async_ports.append(AsyncPort(name, "general" if cls == "General" else "special", ptype, getattr(pi, "size", 1), qfull or "assert", prio, s))
+            sizes.append(s)
+    # State machine signals are queued on the component's queue
+    sms = getattr(comp, "state_machine_instance_map", {}) or {}
+    if sms:
+        sig = ld.lookup_int("FW_SM_SIGNAL_BUFFER_MAX_SIZE")
+        s = None if sig is None else sig + 2 + 2 * enum_size
+        inst.async_ports.append(AsyncPort("(state machine signals)", "internal", "internal", len(sms), "assert", None, s))
+        sizes.append(s)
+    # Commands
+    max_cmd = 0
+    for cmd in comp.command_map.values():
+        inst.n_commands += 1
+        node = getattr(cmd, "node", None)
+        params = getattr(node, "params", []) if node is not None else []
+        s = ld.params_size(params) or 0
+        max_cmd = max(max_cmd, s)
+        if getattr(cmd, "is_async", False):
+            inst.n_async_commands += 1
+    inst.max_command_args = max_cmd
+    if inst.n_async_commands:
+        cmd_buf = ld.lookup_int("FW_CMD_ARG_BUFFER_MAX_SIZE")
+        s = None if cmd_buf is None else opcode_size + 4 + cmd_buf + 2
+        inst.async_ports.append(AsyncPort("(async commands)", "command", "Fw.Cmd", 1, "assert", None, s))
+        sizes.append(s)
+    # Telemetry
+    max_ch = 0
+    for ch in comp.tlm_channel_map.values():
+        inst.n_channels += 1
+        ct = getattr(ch, "channel_type", None)
+        s = ld.type_size(ct) or 0
+        if type(ct).__name__ == "String":
+            cap = ld.lookup_int("FW_TLM_STRING_MAX_SIZE") or s
+            s = min(getattr(ct, "value", None) or cap, cap) + 2
+        max_ch = max(max_ch, s)
+        inst.tlm_bytes += chan_id_size + TIME_SIZE + s
+    inst.max_channel_size = max_ch
+    # Events
+    max_ev = 0
+    for ev in comp.event_map.values():
+        inst.n_events += 1
+        node = getattr(ev, "node", None)
+        s = ld.params_size(getattr(node, "params", []), ld.lookup_int("FW_LOG_STRING_MAX_SIZE")) or 0
+        max_ev = max(max_ev, s)
+    inst.max_event_args = max_ev
+    # Params
+    max_p = 0
+    for p in comp.param_map.values():
+        inst.n_params += 1
+        t = getattr(p, "param_type", None) or getattr(p, "type", None)
+        max_p = max(max_p, ld.type_size(t) or 0)
+    inst.max_param_size = max_p
+    if inst.kind in ("active", "queued"):
+        known = [s for s in sizes if s is not None]
+        inst.msg_size = (max(known) if known else 0) + enum_size + index_size
+        if any(s is None for s in sizes):
+            inst.settings["msg_size_partial"] = True
+
+
+def _buffer_pool(ld: _Loader, dep: Deployment, inst: Instance, cpp_text: str) -> BufferPool:
+    pool = BufferPool(instance=inst.name)
+    code = "\n".join(inst.phase_code.values())
+    scopes = inst.settings.get("scopes", [])
+    raw = cppexpr.extract_bins(code)
+    if not raw:
+        # Older style: bins set in the topology .cpp, passed to <inst>.setup(..., binsVar)
+        for args in inst.settings.get("calls", {}).get("setup", []):
+            if args:
+                var = args[-1].split("::")[-1].split(".")[-1].strip("&* ")
+                sub = "\n".join(line for line in cpp_text.splitlines() if var in line)
+                raw = cppexpr.extract_bins(sub)
+                if raw:
+                    break
+    res = ld.resolver(scopes)
+    indexed = []
+    for idx_expr, fields in raw.items():
+        idx = cppexpr.evaluate(idx_expr, res)
+        size_e, count_e = fields.get("bufferSize", ""), fields.get("numBuffers", "")
+        b = BufferBin(cppexpr.evaluate(size_e, res), cppexpr.evaluate(count_e, res), size_e, count_e)
+        if (size_e and b.size is None) or (count_e and b.count is None):
+            pool.notes.append(f"Could not evaluate bin [{idx_expr}]: bufferSize={size_e!r} numBuffers={count_e!r}")
+        indexed.append((idx if idx is not None else 999, b))
+    indexed.sort(key=lambda x: x[0])
+    pool.bins = [b for _, b in indexed if (b.size or 0) > 0 or (b.count or 0) > 0 or b.size is None]
+    if not raw:
+        pool.notes.append("No BufferBins configuration found in phase code or deployment C++")
+    pool.allocators = sorted({c.src for c in dep.connections_into(inst.name, "bufferGetCallee")})
+    pool.returners = sorted({c.src for c in dep.connections_into(inst.name, "bufferSendIn")})
+    return pool
+
+
+def _comqueue(ld: _Loader, dep: Deployment, inst: Instance) -> ComQueueConfig:
+    cfg = ComQueueConfig(instance=inst.name)
+    code = "\n".join(inst.phase_code.values())
+    res = ld.resolver(inst.settings.get("scopes", []))
+    n_com = dep.constants.get("ComQueueComPorts")
+    n_buf = dep.constants.get("ComQueueBufferPorts")
+    raw = cppexpr.extract_entries(code)
+    entries: dict[int, ComQueueEntry] = {}
+    for idx_expr, fields in raw.items():
+        idx = cppexpr.evaluate(idx_expr, res)
+        if idx is None:
+            cfg.notes.append(f"Could not evaluate ComQueue table index {idx_expr!r}")
+            continue
+        port, pidx = ("comPacketQueueIn", idx) if (n_com is None or idx < n_com) else ("bufferQueueIn", idx - n_com)
+        entries[idx] = ComQueueEntry(idx, port, pidx, cppexpr.evaluate(fields.get("depth", ""), res), cppexpr.evaluate(fields.get("priority", ""), res))
+        if fields.get("depth") and entries[idx].depth is None:
+            cfg.notes.append(f"Could not evaluate depth {fields['depth']!r}")
+    # Connected ports without a table entry
+    for c in dep.connections_into(inst.name):
+        if c.dst_port not in ("comPacketQueueIn", "bufferQueueIn") or c.dst_index is None:
+            continue
+        idx = c.dst_index if c.dst_port == "comPacketQueueIn" else (n_com or 0) + c.dst_index
+        e = entries.get(idx)
+        if e is None:
+            e = entries[idx] = ComQueueEntry(idx, c.dst_port, c.dst_index, None, None)
+        e.sources.append(c.src)
+    if not raw:
+        cfg.notes.append("No QueueConfigurationTable entries found in phase code")
+    cfg.entries = [entries[k] for k in sorted(entries)]
+    if n_buf is not None:
+        cfg.notes += []
+    return cfg
+
+
+def _rate_groups(ld: _Loader, dep: Deployment, cpp_text: str) -> list[RateGroup]:
+    divider_sets = cppexpr.extract_divider_sets(cpp_text)
+    for inst in dep.by_component("Svc.RateGroupDriver"):
+        divider_sets.update(cppexpr.extract_divider_sets("\n".join(inst.phase_code.values())))
+    driver_set: dict[str, list[tuple[str, str]]] = {}
+    for drv in dep.by_component("Svc.RateGroupDriver"):
+        for args in drv.settings.get("calls", {}).get("configure", []):
+            if args:
+                name = args[0].split("::")[-1].strip("&* ")
+                if name in divider_sets:
+                    driver_set[drv.name] = divider_sets[name]
+        if drv.name not in driver_set and len(divider_sets) == 1:
+            driver_set[drv.name] = next(iter(divider_sets.values()))
+    out = []
+    for inst in dep.by_component("Svc.ActiveRateGroup", "Svc.PassiveRateGroup"):
+        rg = RateGroup(inst.name, inst.component, None, None, None, None, inst.priority)
+        for c in dep.connections_into(inst.name, "CycleIn"):
+            src = dep.instances.get(c.src)
+            if src is not None and src.component == "Svc.RateGroupDriver":
+                rg.driver, rg.driver_index = c.src, c.src_index
+                pairs = driver_set.get(c.src)
+                if pairs and c.src_index is not None and c.src_index < len(pairs):
+                    rg.divider = cppexpr.evaluate(pairs[c.src_index][0], ld.resolver([]))
+            elif src is not None:
+                rg.driver = c.src
+                rg.divider = 1
+        rg.members = [(c.dst, c.dst_port) for c in sorted(dep.connections_from(inst.name, "RateGroupMemberOut"), key=lambda c: c.src_index or 0)]
+        out.append(rg)
+    if out and not divider_sets:
+        dep.notes.append("No RateGroupDriver DividerSet found in deployment C++; rate group dividers unknown")
+    return out
+
+
+def round_up(n: float, step: int) -> int:
+    return int(math.ceil(n / step) * step)

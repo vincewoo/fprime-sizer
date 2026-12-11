@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ title }}</title>
+<style>{{ css | safe }}</style>
+</head>
+<body class="viz-root">
+<header class="top">
+  <div class="title">
+    <h1 id="h-title">F´ sizing report</h1>
+    <div class="sub" id="h-sub"></div>
+  </div>
+  <div class="top-right">
+    <div class="chips" id="h-chips"></div>
+    <button id="theme-btn" class="btn" title="Toggle light/dark">◐ Theme</button>
+  </div>
+</header>
+<nav class="tabs" role="tablist" id="tabs">
+  <button role="tab" data-tab="overview" aria-selected="true">Overview</button>
+  <button role="tab" data-tab="graph">Topology</button>
+  <button role="tab" data-tab="queues">Queues</button>
+  <button role="tab" data-tab="buffers">Buffer pools</button>
+  <button role="tab" data-tab="comqueue">ComQueue</button>
+  <button role="tab" data-tab="rategroups">Rate groups</button>
+  <button role="tab" data-tab="tables">Config &amp; tables</button>
+  <button role="tab" data-tab="about">Assumptions</button>
+</nav>
+<main>
+  <section id="tab-overview" class="tab active">
+    <div class="tiles" id="tiles"></div>
+    <div class="card">
+      <h2>Memory used by sized resources</h2>
+      <p class="hint">Estimated static RAM by subtopology. Hover a segment for its value; the table view lists every entry.</p>
+      <div id="mem-chart"></div>
+      <details><summary>Table view</summary><div id="mem-table"></div></details>
+    </div>
+    <div class="card">
+      <h2>Findings</h2>
+      <div class="filters" id="find-filters"></div>
+      <div id="findings"></div>
+    </div>
+  </section>
+  <section id="tab-graph" class="tab">
+    <div class="graph-wrap">
+      <div class="graph-tools">
+        <label><input type="checkbox" id="g-pattern"> Framework wiring (cmd/event/tlm/time/health/param)</label>
+        <label><input type="checkbox" id="g-passive" checked> Passive components</label>
+        <label><input type="checkbox" id="g-isolated"> Unconnected instances</label>
+        <input type="search" id="g-search" placeholder="Find instance…">
+        <button class="btn" id="g-fit">Fit</button>
+        <button class="btn" id="g-relayout">Re-layout</button>
+        <div class="legend" id="g-legend"></div>
+      </div>
+      <div id="cy"></div>
+      <aside id="panel" class="panel"><div class="panel-empty">Click an instance to see its sizing.</div></aside>
+    </div>
+  </section>
+  <section id="tab-queues" class="tab"><div class="card"><h2>Component message queues</h2>
+    <p class="hint">Needed = messages that can arrive in one burst (sum over async inputs). Suggested = needed × margin, rounded. Memory = depth × (largest message + overhead).</p>
+    <div id="queues"></div></div></section>
+  <section id="tab-buffers" class="tab"><div id="buffers"></div></section>
+  <section id="tab-comqueue" class="tab"><div class="card"><h2>ComQueue priority queues</h2>
+    <p class="hint">Each entry buffers packets from one source until the link is ready. Needed = packets per source burst × backlog cycles (or the telemetry high-water mark).</p>
+    <div id="comqueue"></div></div></section>
+  <section id="tab-rategroups" class="tab"><div class="card"><h2>Rate groups</h2><div id="rategroups"></div></div></section>
+  <section id="tab-tables" class="tab"><div class="card"><h2>Framework tables and buffer limits</h2><div id="tables"></div></div>
+    <div class="card"><h2>Configuration values</h2><div id="config"></div></div></section>
+  <section id="tab-about" class="tab"><div class="card" id="about"></div></section>
+</main>
+<div id="tooltip" role="tooltip"></div>
+<script type="application/json" id="report-data">{{ data_json | safe }}</script>
+<script>{{ vendor_js | safe }}</script>
+<script>{{ app_js | safe }}</script>
+</body>
+</html>

@@ -1,0 +1,8 @@
+2026-12-01 10:00:00.000: Deploy.pool.HiBuffs = 3
+2026-12-01 10:00:01.000: Deploy.pool.HiBuffs = 6
+2026-12-01 10:00:01.000: Deploy.pool.NoBuffs = 3
+2026-12-01 10:00:01.000: Deploy.comQueue.comQueueDepth = [1, 0]
+2026-12-01 10:00:02.000: Deploy.comQueue.comManagedDropped = [5, 0]
+2026-12-01 10:00:02.000: Deploy.rg1.RgCycleSlips = 2
+2026-12-01 10:00:02.000: Deploy.rg1.RgMaxTime = 950000
+not a telemetry line
