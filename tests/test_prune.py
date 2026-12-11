@@ -115,3 +115,17 @@ def test_virtualenv_templates_are_not_deployments(tmp_path):
     _write(tmp_path, "proj-venv/" + tpl, "module X {\n  topology X {\n  }\n}\n")
     _write(tmp_path, "venv2/lib/python3.11/site-packages/pkg/Dep/Top/topology.fpp", "module Y {\n  topology Y {\n  }\n}\n")
     assert discover(tmp_path).deployment_dir == (tmp_path / "App").resolve()
+
+
+@pytest.mark.parametrize("installed, ok", [
+    ("4.0.1", True), ("4.0.2", True), ("4.1.0rc1", True), ("4.0.1.post2", True), ("10.0", True), ("5", True),
+    ("3.4.0", False), ("4.0.0", False), ("4", False), (None, True),
+])
+def test_old_fpp_python_is_rejected_with_a_clear_message(installed, ok):
+    from fprime_sizer.fpp_loader import FppError, _check_fpp_version
+
+    if ok:
+        _check_fpp_version(installed)
+    else:
+        with pytest.raises(FppError, match=r"needs 4\.0\.1 or newer"):
+            _check_fpp_version(installed)

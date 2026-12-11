@@ -54,11 +54,40 @@ class FppError(RuntimeError):
     pass
 
 
+FPP_MIN_VERSION = (4, 0, 1)
+
+
+def _release(text: str) -> tuple[int, ...]:
+    """Release segment of a version (``4.1.0rc1`` -> (4, 1, 0)), padded to three numbers."""
+    import re
+
+    m = re.match(r"\s*v?(\d+(?:\.\d+)*)", text)
+    nums = [int(n) for n in m.group(1).split(".")] if m else []
+    return tuple(nums + [0] * (3 - len(nums)))
+
+
+def _check_fpp_version(installed: Optional[str]) -> None:
+    """Older fprime-fpp-python builds expose a different AST, which breaks pruning with confusing FPP errors."""
+    if installed is None:
+        return
+    if _release(installed) < FPP_MIN_VERSION:
+        need = ".".join(map(str, FPP_MIN_VERSION))
+        raise FppError(f"fprime-fpp-python {installed} is installed but fprime-sizer needs {need} or newer: "
+                       f"pip install 'fprime-fpp-python>={need}'")
+
+
 def _import_fpp():
     try:
         import fpp  # type: ignore
     except ImportError as e:  # pragma: no cover - import guard
         raise FppError("The 'fpp' module is missing: pip install fprime-fpp-python") from e
+    from importlib import metadata
+
+    try:
+        installed = metadata.version("fprime-fpp-python")
+    except metadata.PackageNotFoundError:
+        installed = None
+    _check_fpp_version(installed)
     return fpp
 
 
