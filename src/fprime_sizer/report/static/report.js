@@ -156,22 +156,59 @@
     void el.offsetWidth;  // restart the animation when the same target is opened twice
     el.classList.add("flash");
   }
+  // Comparison with a baseline run (--baseline): status per finding, parallel to D.findings.
+  const CMP = D.comparison;
+  const CHANGE = {
+    new: { label: "New", cls: "chg-new" }, worse: { label: "Worse", cls: "chg-new" },
+    changed: { label: "Changed", cls: "chg-changed" }, unchanged: null,
+  };
+  const changeOf = (i) => (CMP && i != null ? CMP.status[i] : "unchanged");
+  function changeBadge(i) {
+    const c = CHANGE[changeOf(i)];
+    if (!c) return "";
+    const was = CMP.changed[String(i)];
+    const tip = was ? "Baseline: " + was.fields.map((k) => `${k} ${was.before[k] ?? "–"}`).join(", ") : "Not in the baseline";
+    return `<span class="chg ${c.cls}" title="${esc(tip)}">${c.label}</span>`;
+  }
   function findingHTML(f, i) {
+    const was = CMP && i != null ? CMP.changed[String(i)] : null;
+    const before = was && (was.fields.includes("current") || was.fields.includes("suggested"))
+      ? `<div class="small was">was ${fmt(was.before.current)} → ${fmt(was.before.suggested)}</div>` : "";
     const cs = f.current != null || f.suggested != null
-      ? `<div class="cs">${fmt(f.current)} <span class="arrow">→</span> <b>${fmt(f.suggested)}</b> ${esc(f.unit || "")}</div>` : "<div></div>";
+      ? `<div class="cs">${fmt(f.current)} <span class="arrow">→</span> <b>${fmt(f.suggested)}</b> ${esc(f.unit || "")}${before}</div>` : "<div></div>";
     const go = i != null ? ` clickable" data-fi="${i}" title="Open ${esc(f.target)} in the ${esc(TAB_LABEL[findingTab(f)] || "report")} tab` : "";
-    return `<div class="finding${go}"><div>${sevBadge(f.severity)}<div class="meta">${esc(f.rule)} · ${esc(f.category)}${f.evidence !== "static" ? " · " + esc(f.evidence) : ""}</div></div>
+    return `<div class="finding${go}"><div>${sevBadge(f.severity)}${changeBadge(i)}<div class="meta">${esc(f.rule)} · ${esc(f.category)}${f.evidence !== "static" ? " · " + esc(f.evidence) : ""}</div></div>
       <div><div class="ttl">${esc(f.title)} <span class="meta mono">${esc(f.target)}</span></div><div class="msg">${esc(f.message)}</div>${f.rationale ? `<div class="why">${esc(f.rationale)}</div>` : ""}</div>${cs}</div>`;
+  }
+  function resolvedHTML(sev, cat) {
+    if (!CMP) return "";
+    const list = CMP.resolved.filter((f) => sev.has(f.severity) && (!cat || f.category === cat));
+    if (!list.length) return "";
+    return `<details class="resolved"><summary>${list.length} resolved since the baseline</summary>` +
+      list.map((f) => `<div class="finding resolved-row"><div>${sevBadge(f.severity)}<span class="chg chg-resolved">Resolved</span><div class="meta">${esc(f.rule)} · ${esc(f.category)}</div></div>
+        <div><div class="ttl">${esc(f.title)} <span class="meta mono">${esc(f.target)}</span></div><div class="msg">${esc(f.message)}</div></div>
+        <div class="cs">${f.current != null || f.suggested != null ? `${fmt(f.current)} <span class="arrow">→</span> ${fmt(f.suggested)} ${esc(f.unit || "")}` : ""}</div></div>`).join("") + "</details>";
+  }
+  if (CMP) {
+    const b = CMP.baseline || {}, bd = b.deployment || {}, n = CMP.counts;
+    const when = [bd.topology, (b.build || {}).describe || (b.build || {}).commit].filter(Boolean).join(" · ");
+    $("#cmp-banner").innerHTML = `<b>Compared with</b> <span class="mono">${esc(CMP.source.split("/").pop())}</span>${when ? ` <span class="small">(${esc(when)})</span>` : ""}:
+      <span class="chg chg-new">${n.new} new</span> <span class="chg chg-resolved">${n.resolved} resolved</span>
+      <span class="chg chg-changed">${n.changed} changed</span> <span class="small">${n.unchanged} unchanged</span>`;
+    $("#cmp-banner").hidden = false;
   }
   (function findings() {
     const cats = [...new Set(D.findings.map((f) => f.category))].sort();
     $("#find-filters").innerHTML = ["error", "warning", "info"].map((s) => `<label><input type="checkbox" data-sev="${s}" checked> ${sevBadge(s)}</label>`).join("") +
-      `<select id="f-cat"><option value="">All categories</option>${cats.map((c) => `<option>${esc(c)}</option>`).join("")}</select>`;
+      `<select id="f-cat"><option value="">All categories</option>${cats.map((c) => `<option>${esc(c)}</option>`).join("")}</select>` +
+      (CMP ? `<label><input type="checkbox" id="f-changed"> Changes only</label>` : "");
     const draw = () => {
       const sev = new Set($$("#find-filters input[data-sev]").filter((x) => x.checked).map((x) => x.dataset.sev));
       const cat = $("#f-cat").value;
-      const list = D.findings.filter((f) => sev.has(f.severity) && (!cat || f.category === cat));
-      $("#findings").innerHTML = list.length ? list.map((f) => findingHTML(f, D.findings.indexOf(f))).join("") : `<p class="hint">${D.findings.length ? "No findings match the filters." : "✓ No sizing findings."}</p>`;
+      const onlyChanged = CMP && $("#f-changed").checked;
+      const list = D.findings.filter((f, i) => sev.has(f.severity) && (!cat || f.category === cat) && (!onlyChanged || changeOf(i) !== "unchanged"));
+      $("#findings").innerHTML = (list.length ? list.map((f) => findingHTML(f, D.findings.indexOf(f))).join("") : `<p class="hint">${D.findings.length ? "No findings match the filters." : "✓ No sizing findings."}</p>`)
+        + resolvedHTML(sev, cat);
     };
     $$("#find-filters input, #find-filters select").forEach((x) => x.addEventListener("change", draw));
     $("#findings").addEventListener("click", (ev) => {

@@ -79,6 +79,19 @@ jobs:
           path: sizing.*</code></pre>
 <p><code>if: always()</code> uploads the report even when the sizing step fails, which is when you'll want it most.</p>
 
+<h2 id="baseline">Comparing with a baseline</h2>
+<p><code>--baseline FILE</code> compares the run with an earlier <code>--json</code> output or <code>--html</code> report
+(the report embeds the same data), for example the one from your last release tag or from the target branch. Each finding is marked <strong>new</strong>, <strong>changed</strong>
+(its current or suggested value moved) or <strong>worse</strong> (its severity went up), and findings that disappeared
+are listed as <strong>resolved</strong>, in the terminal, the JSON (<code>comparison</code>) and the HTML report, which
+also gets a <em>Changes only</em> filter.</p>
+<p>With a baseline, <code>--fail-on</code> only counts findings that are new or got worse. That lets a project with
+known findings gate on regressions without silencing everything that already exists:</p>
+<pre><code>fprime-sizer analyze MyDeployment --json release.json --fail-on never     # once, on the release
+fprime-sizer analyze MyDeployment --baseline release.json --fail-on warning</code></pre>
+<p>Findings are matched by rule and target, so renaming an instance shows its findings as resolved under the old name
+and new under the new one.</p>
+
 <h2 id="json-output">JSON output</h2>
 <p><code>--json FILE</code> writes the full analysis: the same data the HTML report is built from. Top-level keys:</p>
 <div class="table-wrap"><table>
@@ -90,6 +103,7 @@ jobs:
 <tr><td><code>pools</code>, <code>comqueues</code>, <code>rate_groups</code>, <code>queue_models</code></td><td>Details behind the corresponding report tabs</td></tr>
 <tr><td><code>instances</code>, <code>connections</code></td><td>The topology</td></tr>
 <tr><td><code>deployment</code>, <code>options</code>, <code>constants</code>, <code>config</code>, <code>telemetry</code></td><td>Inputs and settings</td></tr>
+<tr><td><code>comparison</code></td><td>With <code>--baseline</code>: counts of new, resolved, changed and unchanged findings, a <code>status</code> per finding (parallel to <code>findings</code>), the baseline values of changed findings, and the resolved findings; <code>null</code> otherwise</td></tr>
 </table></div>
 <p>For example, with <code>jq</code>:</p>
 <pre><code>jq -r '.findings[] | select(.severity == "error") | "\(.rule) \(.target): \(.title)"' sizing.json</code></pre>

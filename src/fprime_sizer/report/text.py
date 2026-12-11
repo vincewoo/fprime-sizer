@@ -47,11 +47,15 @@ def render(result: Result, console: Optional[Console] = None, verbose: bool = Fa
         con.print(f"[dim]note: {n}[/dim]")
     if verbose:
         _items(con, result)
+    cmp = result.comparison
     con.print()
     if not result.findings:
         con.print("[green]✓ No sizing findings.[/green]")
     for f in result.findings:
+        status = cmp.status(f) if cmp else "unchanged"
         head = Text()
+        if cmp:
+            head.append(CHANGE_MARK[status], style=CHANGE_STYLE[status])
         head.append(SEV_ICON[f.severity], style=SEV_STYLE[f.severity])
         head.append(f" {f.rule} ", style="bold")
         head.append(f.target, style="bold")
@@ -60,6 +64,8 @@ def render(result: Result, console: Optional[Console] = None, verbose: bool = Fa
             head.append(f"  [{_v(f.current)} → {_v(f.suggested)}{(' ' + f.unit) if f.unit else ''}]", style="bold")
         if f.evidence != "static":
             head.append(f"  ({f.evidence})", style="dim")
+        if status in ("changed", "worse"):
+            head.append("  was " + _was(next(c for c in cmp.changed if c.finding is f)), style="dim")
         con.print(head)
         con.print(Padding(Text(f.message), (0, 0, 0, 4)))
         if f.rationale and verbose:
@@ -68,6 +74,36 @@ def render(result: Result, console: Optional[Console] = None, verbose: bool = Fa
     con.print(f"Estimated static RAM for sized resources: [bold]{_bytes(mem['total'])}[/bold] ("
               + ", ".join(f"{k} {_bytes(v)}" for k, v in sorted(mem["by_category"].items(), key=lambda kv: -kv[1])) + ")")
     con.print(f"[bold red]{c['error']} error(s)[/], [yellow]{c['warning']} warning(s)[/], [cyan]{c['info']} info[/]")
+    if cmp:
+        _comparison(con, cmp)
+
+
+CHANGE_MARK = {"new": "+ NEW ", "worse": "↑ WORSE ", "changed": "~ CHANGED ", "unchanged": "  "}
+CHANGE_STYLE = {"new": "bold magenta", "worse": "bold magenta", "changed": "magenta", "unchanged": ""}
+
+
+def _was(change) -> str:
+    b = change.before
+    parts = []
+    if "severity" in change.fields:
+        parts.append(str(b.get("severity")))
+    if "current" in change.fields or "suggested" in change.fields:
+        parts.append(f"[{_v(b.get('current'))} → {_v(b.get('suggested'))}]")
+    return " ".join(parts)
+
+
+def _comparison(con: Console, cmp) -> None:
+    b = cmp.baseline or {}
+    dep = b.get("deployment") or {}
+    build = b.get("build") or {}
+    rev = " ".join(x for x in (build.get("describe"), build.get("commit")) if x)
+    con.print(f"Compared with [bold]{cmp.source}[/bold]" + (f" ({dep.get('topology')}{', ' + rev if rev else ''})" if dep else "") + ": "
+              f"[magenta]{len(cmp.new)} new[/], [green]{len(cmp.resolved)} resolved[/], {len(cmp.changed)} changed, "
+              f"{cmp.unchanged} unchanged")
+    for f in cmp.resolved:
+        sev = f.get("severity", "info")
+        con.print(Text("  ✓ RESOLVED ", style="green") + Text(f"{f.get('rule')} {f.get('target')}  {f.get('title')}", style="dim")
+                  + Text(f"  ({sev})", style=SEV_STYLE.get(sev, "")))
 
 
 def _items(con: Console, result: Result) -> None:

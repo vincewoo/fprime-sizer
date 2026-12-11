@@ -54,6 +54,7 @@ def to_dict(result: Result) -> dict[str, Any]:
         "config": dep.config,
         "config_sources": dep.config_sources,
         "telemetry": None if not tel else {"sources": tel.sources, "lines": tel.lines, "channels": len(tel.channels)},
+        "comparison": result.comparison.to_dict(result.findings) if result.comparison else None,
     }
 
 

@@ -56,6 +56,7 @@ class Result:
     memory: list[dict[str, Any]] = field(default_factory=list)
     queue_models: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     telemetry: Optional[Telemetry] = None
+    comparison: Optional[Any] = None  # baseline.Comparison when run with --baseline
 
     def counts(self) -> dict[str, int]:
         c = {"error": 0, "warning": 0, "info": 0}

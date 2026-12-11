@@ -50,7 +50,8 @@ them with `--fprime-root`, `--project-root`, `--config-dir` and `--lib`.
 | `--html FILE` / `--json FILE` | Write the HTML report / JSON results |
 | `--exclude DIR`, `--fpp FILE` | Leave out FPP sources / add extra ones |
 | `--no-prune` | Analyze every `.fpp` file found. By default, files the deployment never references are skipped, since unused library files often clash |
-| `--fail-on error\|warning\|never` | Exit code policy for CI (default `error`) |
+| `--baseline FILE` | Compare with an earlier `--json` output or `--html` report: marks new, changed, worse and resolved findings |
+| `--fail-on error\|warning\|never` | Exit code policy for CI (default `error`); with `--baseline`, only new or worsened findings count |
 | `-v` / `-q` | Print sizing tables too / print the summary only |
 
 Exit codes: `0` OK; `1` findings at or above `--fail-on`; `2` the model could not be loaded.

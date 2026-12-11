@@ -8,7 +8,7 @@ from typing import Optional, Sequence
 
 from rich.console import Console
 
-from . import __version__, telemetry
+from . import __version__, baseline, telemetry
 from .analysis import analyze
 from .fpp_loader import FppError, load
 from .hints import Options, load_hints
@@ -36,8 +36,10 @@ def build_parser() -> argparse.ArgumentParser:
     a.add_argument("--base-rate-hz", type=float, help="rate of the rate group driver tick (default: assume 1 Hz)")
     a.add_argument("--html", metavar="FILE", help="write an interactive HTML report")
     a.add_argument("--json", metavar="FILE", help="write the full analysis as JSON")
+    a.add_argument("--baseline", metavar="FILE", help="earlier --json or --html report to compare with: marks new, changed and resolved findings")
     a.add_argument("--fail-on", choices=["error", "warning", "never"], default="error",
-                   help="exit non-zero when findings of this severity or worse exist (default: error)")
+                   help="exit non-zero when findings of this severity or worse exist (default: error); "
+                        "with --baseline, only new or worsened findings count")
     a.add_argument("-v", "--verbose", action="store_true", help="print every sized item, not only findings")
     a.add_argument("-q", "--quiet", action="store_true", help="no terminal report")
     return p
@@ -59,6 +61,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         dep = load(layout, args.topology, args.exclude, args.fpp, prune_unused=not args.no_prune)
         tel = telemetry.load(args.telemetry) if args.telemetry else None
         result = analyze(dep, opts, tel)
+        if args.baseline:
+            base = baseline.load(args.baseline)
+            other = (base.get("deployment") or {}).get("topology")
+            if other and other != dep.topology:
+                err.print(f"[yellow]warning:[/] baseline {args.baseline} is topology {other}, this run is {dep.topology}")
+            result.comparison = baseline.compare(result.findings, base, args.baseline)
     except (FppError, FileNotFoundError, ValueError) as e:
         err.print(f"[bold red]error:[/] {e}")
         return 2
@@ -74,6 +82,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if not args.quiet:
             con.print(f"HTML report written to {args.html}")
 
+    if args.fail_on == "never":
+        return 0
+    if result.comparison is not None:
+        return 1 if result.comparison.new_at_or_above(args.fail_on) else 0
     counts = result.counts()
     if args.fail_on == "error" and counts["error"]:
         return 1
