@@ -45,22 +45,23 @@ sizing mistakes analyzed together with telemetry. Both are full, interactive rep
   <a class="card" href="examples/ref-report.html">
     <img src="assets/img/ref-overview.webp" width="1280" height="800" alt="" loading="lazy">
     <div class="body"><h3>Ref, as shipped</h3><p>Static analysis only.</p>
-    <div class="chips"><span class="chip"><span class="dot good"></span>0 errors</span><span class="chip">0 warnings</span><span class="chip"><span class="dot info"></span>10 infos</span></div></div>
+    <div class="chips"><span class="chip"><span class="dot good"></span>0 errors</span><span class="chip"><span class="dot warn"></span>1 warning</span><span class="chip"><span class="dot info"></span>10 infos</span></div></div>
   </a>
   <a class="card" href="examples/ref-undersized-report.html">
     <img src="assets/img/overview-dark.webp" width="1280" height="800" alt="" loading="lazy">
     <div class="body"><h3>Ref with sizing mistakes + telemetry</h3><p>Seven settings changed, synthetic GDS log.</p>
-    <div class="chips"><span class="chip"><span class="dot crit"></span>6 errors</span><span class="chip"><span class="dot warn"></span>5 warnings</span><span class="chip"><span class="dot info"></span>6 infos</span></div></div>
+    <div class="chips"><span class="chip"><span class="dot crit"></span>6 errors</span><span class="chip"><span class="dot warn"></span>6 warnings</span><span class="chip"><span class="dot info"></span>6 infos</span></div></div>
   </a>
 </div>
 
 <h2 id="ref-as-shipped">Ref, as shipped</h2>
 <p><a href="examples/ref-report.html">Open the report</a>. Generated with:</p>
 <pre><code>fprime-sizer analyze fprime/TestDeploymentsProject/Ref --html ref-report.html</code></pre>
-<p><code>Ref</code> is sized generously, so there are no errors or warnings. The ten info findings are places where
-memory could be saved:</p>
+<p><code>Ref</code> is sized generously, so there are no errors. The one warning is a queue that buffers can overflow,
+and the ten info findings are places where memory could be saved:</p>
 <div class="table-wrap"><table>
 <tr><th>Rule</th><th>Target</th><th>Finding</th></tr>
+<tr><td><span class="dot warn"></span><code>Q005</code></td><td>FileHandling.fileUplink</td><td>Up to 50 buffers from commsBufferManager can be queued on <code>bufferSendIn</code>, which asserts when full, but the queue holds 10. If fileUplink falls behind, the queue overflows before the pool runs out.</td></tr>
 <tr><td><code>C004</code></td><td>ComCcsds.comQueue</td><td>The telemetry entry has depth 500 where about 32 packets queue per cycle; depth 40 saves ~237 KiB. The events entry (200 → 25) saves ~90 KiB.</td></tr>
 <tr><td><code>T003</code></td><td>TLMCHAN_HASH_BUCKETS</td><td>500 buckets for 190 channels; 250 saves ~259 KiB.</td></tr>
 <tr><td><code>B004</code></td><td>ComCcsds.commsBufferManager</td><td>Bin 1 holds 30 × 3000 B buffers, but no client requests more than 1024 B.</td></tr>
@@ -98,7 +99,8 @@ telemetry-driven checks; it does not come from a real run.</p></div>
   <span class="dot warn"></span><code>R003</code> <code>RgMaxTime</code> reached 87 % of the 100 ms period.</td><td><a class="open-demo" href="examples/ref-undersized-report.html#rategroups">Rate groups →</a></td></tr>
 </table></div>
 <p>The <code>B004</code> and <code>C004</code> savings from the first report are gone, because those settings are now
-too small instead of too large. The remaining infos are the same as before.</p>
+too small instead of too large. The remaining infos are the same as before, and so is the <code>Q005</code> warning
+on <code>FileHandling.fileUplink</code> (28 buffers can reach it now that the pool is smaller).</p>
 
 <h2 id="regenerate-the-examples">Regenerate the examples</h2>
 <p>The published examples are built from the current fprime-sizer source against a pinned F´ commit every time the

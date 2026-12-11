@@ -73,8 +73,8 @@ offline. <a href="examples.html">Example reports</a> walks through what each one
     <img src="assets/img/ref-overview.webp" width="1280" height="800" alt="" loading="lazy">
     <div class="body">
       <h3>Ref, as shipped</h3>
-      <p>Static analysis only. No errors; ten notes about settings that are larger than they need to be.</p>
-      <div class="chips"><span class="chip"><span class="dot good"></span>0 errors</span><span class="chip">0 warnings</span><span class="chip"><span class="dot info"></span>10 infos</span></div>
+      <p>Static analysis only. No errors, one warning about a queue that buffers can overflow, and ten notes about settings that are larger than they need to be.</p>
+      <div class="chips"><span class="chip"><span class="dot good"></span>0 errors</span><span class="chip"><span class="dot warn"></span>1 warning</span><span class="chip"><span class="dot info"></span>10 infos</span></div>
     </div>
   </a>
   <a class="card" href="examples/ref-undersized-report.html">
@@ -82,7 +82,7 @@ offline. <a href="examples.html">Example reports</a> walks through what each one
     <div class="body">
       <h3>Ref with sizing mistakes + telemetry</h3>
       <p>Seven settings shrunk on purpose, analyzed with a synthetic GDS log. Shows every kind of finding.</p>
-      <div class="chips"><span class="chip"><span class="dot crit"></span>6 errors</span><span class="chip"><span class="dot warn"></span>5 warnings</span><span class="chip"><span class="dot info"></span>6 infos</span></div>
+      <div class="chips"><span class="chip"><span class="dot crit"></span>6 errors</span><span class="chip"><span class="dot warn"></span>6 warnings</span><span class="chip"><span class="dot info"></span>6 infos</span></div>
     </div>
   </a>
 </div>

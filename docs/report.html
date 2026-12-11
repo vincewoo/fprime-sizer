@@ -74,12 +74,17 @@ passive, buffer pool); nodes with findings get a red or yellow outline and show 
   <li><strong>Click an instance</strong> to highlight its neighbours and open its sizing in the side panel: queue size and
   message size, the queue burst model (which async inputs contribute how many messages, and what happens when the
   queue is full), findings, pool bins, ComQueue entries and every connection.</li>
-  <li><strong>Find instance…</strong> fades everything that doesn't match; a single match is selected.</li>
+  <li><strong>Errors</strong> and <strong>Warnings</strong> highlight the instances with a finding of that severity
+  (the count is the number of instances) and fade the rest; turn on both to see either. Click a highlighted
+  instance to zoom to it; click the background to return to the highlight. They combine with
+  <strong>Find instance…</strong>, which fades everything that doesn't match; a single match is selected.</li>
   <li><strong>Framework wiring</strong> adds the command, event, telemetry, time, health and parameter connections, which
   are hidden by default because they connect to nearly everything.</li>
   <li><strong>Passive components</strong> and <strong>Unconnected instances</strong> toggle those nodes.
   <strong>Fit</strong> and <strong>Re-layout</strong> reset the view.</li>
 </ul>
+<figure><img src="assets/img/graph-errors.webp" width="1280" height="800" loading="lazy" alt="Topology graph with the Errors highlight on: four instances with errors are outlined in red and everything else is faded.">
+<figcaption><strong>Errors</strong> on: the four instances with an error stand out across three subtopologies. <a class="open-demo" href="examples/ref-undersized-report.html#graph">Open in the demo →</a></figcaption></figure>
 <p>Clicking a row in the Queues, Buffer pools, ComQueue or Rate groups tables jumps to that instance in the graph.</p>
 
 <h2 id="queues">Queues</h2>

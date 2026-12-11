@@ -430,6 +430,9 @@
     const rank = { error: 3, warning: 2, info: 1 }[f.severity];
     if (!worst[f.target] || rank > worst[f.target]) worst[f.target] = rank;
   }
+  // Instances with at least one finding of each severity, for the Errors / Warnings highlight.
+  const sevTargets = { error: new Set(), warning: new Set() };
+  for (const f of D.findings) if (sevTargets[f.severity] && instByName[f.target]) sevTargets[f.severity].add(f.target);
   const queueItem = Object.fromEntries(D.items.filter((i) => i.category === "queue").map((i) => [i.target, i]));
   const poolItem = Object.fromEntries(D.items.filter((i) => i.category === "buffer-pool").map((i) => [i.target, i]));
 
@@ -490,6 +493,9 @@
       { selector: "edge.buffer", style: { "line-color": v("--series-2"), "target-arrow-color": v("--series-2"), "width": 2, "line-style": "dashed", "line-dash-pattern": [6, 3] } },
       { selector: "edge.pattern", style: { "opacity": 0.35, "width": 0.8 } },
       { selector: ".faded", style: { "opacity": 0.12 } },
+      { selector: "node.hit-warning", style: { "underlay-color": v("--status-warning"), "underlay-opacity": 0.45, "underlay-padding": 9, "underlay-shape": "round-rectangle" } },
+      { selector: "node.hit-error", style: { "underlay-color": v("--status-critical"), "underlay-opacity": 0.4, "underlay-padding": 9, "underlay-shape": "round-rectangle" } },
+      { selector: "node.faded.hit-warning, node.faded.hit-error", style: { "underlay-opacity": 0.06 } },
       { selector: "node:selected", style: { "overlay-color": v("--series-1"), "overlay-opacity": 0.15, "overlay-padding": 4 } },
       { selector: "edge.hl", style: { "opacity": 1, "width": 2.6, "z-index": 10 } },
     ];
@@ -523,8 +529,13 @@
     legend();
     cy = cytoscape({ container: $("#cy"), elements: buildElements(), style: graphStyle(), minZoom: 0.1, maxZoom: 3 });
     layout();
-    cy.on("tap", "node", (e) => { const n = e.target; if (n.hasClass("group")) return; select(n.id()); });
-    cy.on("tap", (e) => { if (e.target === cy) { clearHL(); } });
+    cy.on("tap", "node", (e) => {
+      const n = e.target; if (n.hasClass("group")) return;
+      // While filtering, the view is fitted to all matches; zoom in on the one that was clicked.
+      if (activeSevs().length || $("#g-search").value.trim()) cy.stop(true).animate({ center: { eles: n }, zoom: Math.max(cy.zoom(), 1.3) }, { duration: 250 });
+      select(n.id());
+    });
+    cy.on("tap", (e) => { if (e.target === cy) { clearHL(); applyFilters(); } });
     cy.on("mouseover", "edge", (e) => {
       const d = e.target.data();
       showTip(`<b>${esc(short(d.source))} → ${esc(short(d.target))}</b><br>${d.ports.map(esc).join("<br>")}<br><span class="small">${esc(d.ptype)}${d.qfull ? " · on full: " + esc(d.qfull) : ""}</span>`, e.originalEvent);
@@ -536,18 +547,40 @@
       if (i) showTip(`<b>${esc(i.name)}</b><br>${esc(i.component)} · ${esc(i.kind)}${i.queue_size != null ? `<br>queue ${i.queue_size} × ${fmtB(i.msg_size)}` : ""}`, e.originalEvent);
     });
     cy.on("mouseout", "node", hideTip);
-    const rebuild = () => { cy.elements().remove(); cy.add(buildElements()); layout(); };
+    const rebuild = () => { cy.elements().remove(); cy.add(buildElements()); layout(); applyFilters(); };
     ["#g-pattern", "#g-passive", "#g-isolated"].forEach((s) => $(s).addEventListener("change", rebuild));
     $("#g-fit").addEventListener("click", () => cy.fit(undefined, 30));
     $("#g-relayout").addEventListener("click", layout);
-    $("#g-search").addEventListener("input", (e) => {
-      const q = e.target.value.trim().toLowerCase();
-      cy.nodes().removeClass("faded");
-      if (!q) return;
-      const hits = cy.nodes().filter((n) => !n.hasClass("group") && n.id().toLowerCase().includes(q));
-      cy.nodes().not(hits).not(hits.ancestors()).addClass("faded");
-      if (hits.length === 1) { cy.animate({ center: { eles: hits[0] }, zoom: Math.max(cy.zoom(), 1.1) }, { duration: 250 }); select(hits[0].id()); }
+    $("#g-sev").innerHTML = ["error", "warning"].map((s) => {
+      const n = sevTargets[s].size;
+      return `<button class="btn sev-toggle" data-sev="${s}" aria-pressed="false"${n ? "" : " disabled"} title="Highlight the ${n} instance${n === 1 ? "" : "s"} with ${s === "error" ? "an error" : "a warning"}">` +
+        `<span class="sev-dot" style="background:var(${SEV[s].color})"></span>${SEV[s].icon} ${SEV[s].label}s <span class="count">${n}</span></button>`;
+    }).join("") + `<span class="small" id="g-sev-note"></span>`;
+    $$("#g-sev .sev-toggle").forEach((b) => b.addEventListener("click", () => {
+      b.setAttribute("aria-pressed", b.getAttribute("aria-pressed") === "true" ? "false" : "true");
+      const hits = applyFilters();
+      if (hits && hits.length && activeSevs().length) cy.animate({ fit: { eles: hits, padding: 40 } }, { duration: 250 });
+    }));
+    $("#g-search").addEventListener("input", () => {
+      const hits = applyFilters();
+      if (hits && hits.length === 1 && $("#g-search").value.trim()) { cy.animate({ center: { eles: hits[0] }, zoom: Math.max(cy.zoom(), 1.1) }, { duration: 250 }); select(hits[0].id()); }
     });
+  }
+
+  const activeSevs = () => $$("#g-sev .sev-toggle").filter((b) => b.getAttribute("aria-pressed") === "true").map((b) => b.dataset.sev);
+  // Fade every instance that doesn't match the search text and the Errors / Warnings toggles; returns the matches.
+  function applyFilters() {
+    cy.elements().removeClass("faded hl hit-error hit-warning");
+    const q = $("#g-search").value.trim().toLowerCase();
+    const sevs = activeSevs();
+    const flagged = new Set(sevs.flatMap((s) => [...sevTargets[s]]));
+    const hidden = [...flagged].filter((name) => !cy.getElementById(name).length).length;
+    $("#g-sev-note").textContent = hidden ? `${hidden} not shown: turn on Passive components or Unconnected instances` : "";
+    if (!q && !sevs.length) return null;
+    const hits = cy.nodes().filter((n) => !n.hasClass("group") && (!q || n.id().toLowerCase().includes(q)) && (!sevs.length || flagged.has(n.id())));
+    cy.elements().not(hits).not(hits.ancestors()).not(hits.edgesWith(hits)).addClass("faded");
+    hits.forEach((n) => { const s = sevs.find((x) => sevTargets[x].has(n.id())); if (s) n.addClass("hit-" + s); });
+    return hits;
   }
 
   function clearHL() { cy.elements().removeClass("faded hl"); }
@@ -555,7 +588,7 @@
   function focusNode(name) {
     if (!cy) return;
     let n = cy.getElementById(name);
-    if (!n.length) { $("#g-passive").checked = true; $("#g-isolated").checked = true; cy.elements().remove(); cy.add(buildElements()); layout(); n = cy.getElementById(name); }
+    if (!n.length) { $("#g-passive").checked = true; $("#g-isolated").checked = true; cy.elements().remove(); cy.add(buildElements()); layout(); applyFilters(); n = cy.getElementById(name); }
     if (n.length) { cy.animate({ center: { eles: n }, zoom: 1.3 }, { duration: 250 }); select(name); }
   }
 

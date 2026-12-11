@@ -43,6 +43,13 @@ async function shot(page, encoder, name) {
   await page.fill("#g-search", "CdhCore.health");
   await page.waitForTimeout(800);
   await shot(page, encoder, "graph");
+  // Topology with the Errors highlight on. Leave the page first: a hash-only goto keeps the search above.
+  await page.goto("about:blank");
+  await page.goto(report + "#graph");
+  await page.waitForTimeout(2500);
+  await page.click('#g-sev [data-sev="error"]');
+  await page.waitForTimeout(800);
+  await shot(page, encoder, "graph-errors");
   // The unmodified Ref report, for its card on the landing and examples pages.
   await page.goto("file://" + path.join(root, "examples", "ref-report.html") + "#overview");
   await page.waitForTimeout(300);

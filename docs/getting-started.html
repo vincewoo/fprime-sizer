@@ -69,6 +69,10 @@ the estimated RAM. This is the output for F´'s upstream <code>Ref</code> deploy
 <pre><code>fprime-sizer  topology Ref.Ref  (45 instances, 341 connections, 124 FPP files)
 note: Skipped 98 .fpp files the deployment does not reference (--no-prune to keep them)
 
+▲ WARN  Q005 FileHandling.fileUplink  Queue can overflow before its buffer pool runs out  [10 → 50 msgs]
+    Up to 50 buffers from ComCcsds.commsBufferManager (50) can be queued on FileHandling.fileUplink (bufferSendIn,
+    assert when full), but its queue holds 10. If fileUplink falls behind, the queue overflows while the pools
+    still have buffers, instead of the allocation failing safely.
 ⓘ INFO  B004 ComCcsds.commsBufferManager  Bins much larger than any request  [3000 → 1024 B]
     The largest request from frameAccumulator, spacePacketFramer, comDriver is 1024 B, but bin 1 holds 30 ×
     3000 B. Sizing those bins to 1024 B would save ~57.9 KiB.
@@ -81,7 +85,7 @@ note: Skipped 98 .fpp files the deployment does not reference (--no-prune to kee
 
 Estimated static RAM for sized resources: 2.40 MiB (stacks 1.19 MiB, telemetry store 517.6 KiB, com queues
 364.1 KiB, buffer pools 227.9 KiB, queues 134.6 KiB, frame buffers 2.0 KiB)
-0 error(s), 0 warning(s), 10 info</code></pre>
+0 error(s), 1 warning(s), 10 info</code></pre>
 <p>Findings have three severities:</p>
 <div class="table-wrap"><table>
 <tr><th>Severity</th><th>Meaning</th></tr>
