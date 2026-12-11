@@ -105,3 +105,13 @@ def test_cmake_declared_overrides_replace_library_files(tmp_path):
     rel = sorted(f.relative_to(tmp_path).as_posix() for f in files)
     assert "D/proj-cfg/Pkt.fpp" in rel and "lib/samd/default/cfg/Pkt.fpp" not in rel
     assert "lib/samd/default/cfg/Other.fpp" in rel
+
+
+def test_virtualenv_templates_are_not_deployments(tmp_path):
+    _write(tmp_path, "settings.ini", "[fprime]\nproject_root: .\n")
+    _write(tmp_path, "App/Top/topology.fpp", "module App {\n  topology App {\n  }\n}\n")
+    tpl = "lib/python3.12/site-packages/fprime/cookiecutter_templates/dep/{{cookiecutter.deployment_name}}/Top/topology.fpp"
+    _write(tmp_path, "proj-venv/pyvenv.cfg", "home = /usr/bin\n")
+    _write(tmp_path, "proj-venv/" + tpl, "module X {\n  topology X {\n  }\n}\n")
+    _write(tmp_path, "venv2/lib/python3.11/site-packages/pkg/Dep/Top/topology.fpp", "module Y {\n  topology Y {\n  }\n}\n")
+    assert discover(tmp_path).deployment_dir == (tmp_path / "App").resolve()

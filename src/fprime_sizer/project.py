@@ -12,8 +12,15 @@ from typing import Iterable, Optional
 
 SKIP_DIR_NAMES = {
     ".git", "test", "tests", "docs", "node_modules", "__pycache__", ".venv", "venv",
-    "FppTestProject", "fprime-venv", "logs",
+    "FppTestProject", "fprime-venv", "logs", "site-packages",
 }
+
+
+def _skip_dir(parent: Path, name: str) -> bool:
+    """Directories that never hold deployment sources: build trees, hidden dirs, templates, Python virtualenvs."""
+    if name in SKIP_DIR_NAMES or name.startswith(("build-", ".")) or _is_template_name(name):
+        return True
+    return (parent / name / "pyvenv.cfg").is_file()
 
 
 @dataclass
@@ -151,7 +158,7 @@ def _find_config_dirs(dep: Path, proj: Path, root: Optional[Path], libs: list[Pa
     for base in bases:
         for dirpath, dirnames, filenames in os.walk(base):
             d = Path(dirpath).resolve()
-            dirnames[:] = [n for n in dirnames if n not in SKIP_DIR_NAMES and not n.startswith(("build-", "."))]
+            dirnames[:] = [n for n in dirnames if not _skip_dir(d, n)]
             if "CMakeLists.txt" not in filenames or any(r in d.parents for r in skip_roots):
                 continue
             try:
@@ -178,8 +185,7 @@ def _find_deployment_dirs(base: Path, avoid: list[Path]) -> list[Path]:
     found: list[Path] = []
     for dirpath, dirnames, _ in os.walk(base):
         d = Path(dirpath).resolve()
-        dirnames[:] = [n for n in dirnames
-                       if n not in SKIP_DIR_NAMES and not n.startswith(("build-", ".")) and (d / n).resolve() not in avoid]
+        dirnames[:] = [n for n in dirnames if not _skip_dir(d, n) and (d / n).resolve() not in avoid]
         if _is_deployment_dir(d):
             found.append(d)
             dirnames[:] = []
@@ -191,8 +197,7 @@ def _find_config_dir(proj: Path, avoid: list[Path]) -> Optional[Path]:
     found: list[Path] = []
     for dirpath, dirnames, filenames in os.walk(proj):
         d = Path(dirpath).resolve()
-        dirnames[:] = [n for n in dirnames
-                       if n not in SKIP_DIR_NAMES and not n.startswith(("build-", ".")) and (d / n).resolve() not in avoid]
+        dirnames[:] = [n for n in dirnames if not _skip_dir(d, n) and (d / n).resolve() not in avoid]
         if "AcConstants.fpp" in filenames:
             found.append(d)
     return min(found, key=lambda p: (len(p.parts), p.name != "config")) if found else None
@@ -238,7 +243,7 @@ def _walk_fpp(root: Path, skip: set[Path], deployment: Path, excludes: list[str]
         keep = []
         for name in dirnames:
             sub = (d / name).resolve()
-            if name in SKIP_DIR_NAMES or name.startswith("build-") or name.startswith(".") or _is_template_name(name):
+            if _skip_dir(d, name):
                 continue
             if sub in skip:
                 continue
@@ -377,7 +382,7 @@ def collect_cpp_files(layout: ProjectLayout) -> list[Path]:
     """C++ sources of the deployment (for DividerSet, configure() calls, ...)."""
     out = []
     for dirpath, dirnames, filenames in os.walk(layout.deployment_dir):
-        dirnames[:] = [d for d in dirnames if d not in SKIP_DIR_NAMES and not d.startswith("build-") and not d.startswith(".")]
+        dirnames[:] = [d for d in dirnames if not _skip_dir(Path(dirpath), d)]
         for f in filenames:
             if f.endswith((".cpp", ".hpp", ".cc", ".h")):
                 out.append(Path(dirpath) / f)
