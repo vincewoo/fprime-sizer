@@ -59,6 +59,17 @@
   document.title = `F´ sizing: ${dep.topology}`;
   $("#h-sub").textContent = `${D.instances.length} instances · ${D.connections.length} connections · ${dep.fpp_files} FPP files · margin ×${D.options.margin}` +
     (D.telemetry ? ` · telemetry: ${D.telemetry.lines.toLocaleString()} samples from ${D.telemetry.sources.map((s) => s.split("/").pop()).join(", ")}` : " · static analysis only (no telemetry)");
+  // Where the sources came from (git), and a warning when inputs had uncommitted edits.
+  const B = D.build || { repos: [] };
+  const rev = B.tag || B.describe || B.commit;
+  if (rev) $("#h-sub").textContent += ` · source ${rev}${B.tag && B.commit ? ` (${B.commit})` : ""}`;
+  if (B.modified_inputs) {
+    const dirty = B.repos.filter((r) => r.modified.length);
+    $("#dirty-banner").innerHTML = `<b>▲ ${B.modified_inputs} input file${B.modified_inputs === 1 ? "" : "s"} had uncommitted changes</b>, so this report may not match ${esc(rev || "the commit")}: ` +
+      dirty.map((r) => `${r.modified.map((m) => `<span class="mono">${esc(m)}</span>`).join(", ")} <span class="small">(${esc(r.path.split("/").pop())})</span>`).join("; ") +
+      ` · <a href="#about">sources</a>`;
+    $("#dirty-banner").hidden = false;
+  }
   $("#h-chips").innerHTML = ["error", "warning", "info"].map((s) => `<span class="chip"><span class="sev-dot" style="background:var(${SEV[s].color})"></span>${SEV[s].icon} ${D.summary[s] || 0} ${SEV[s].label.toLowerCase()}${(D.summary[s] || 0) === 1 ? "" : "s"}</span>`).join("");
 
   // theme toggle
@@ -337,7 +348,13 @@
   })();
 
   // About / assumptions
-  $("#about-body").innerHTML = `<h2>How the estimates are made</h2>
+  const sourcesHTML = B.repos.length
+    ? `<h2>Sources</h2><p class="hint">Git state of every repository the analysis read files from. <em>Modified</em> lists inputs with uncommitted changes at analysis time.</p>
+      <table class="t"><thead><tr><th>Repository</th><th>Tag / describe</th><th>Commit</th><th>Branch</th><th class="num">Files read</th><th>Modified</th></tr></thead><tbody>` +
+      B.repos.map((r) => `<tr><td class="mono">${esc(r.path)}</td><td class="mono">${esc(r.tag || r.describe || "–")}</td><td class="mono">${esc(r.commit)}</td><td class="mono">${esc(r.branch || "–")}</td>
+        <td class="num">${fmt(r.files)}</td><td class="mono">${r.modified.length ? `<span class="dirty">${r.modified.map(esc).join("<br>")}</span>` : "–"}</td></tr>`).join("") + "</tbody></table>"
+    : `<h2>Sources</h2><p class="hint">No git information recorded (not a git checkout, git unavailable, or <code>--no-provenance</code>).</p>`;
+  $("#about-body").innerHTML = sourcesHTML + `<h2>How the estimates are made</h2>
     <p>Every number is a model with its basis printed beside it. Treat suggestions as starting points, and confirm them with telemetry from a representative run (<code>--telemetry logs/</code>).</p>
     <ul>
     <li><b>Queues</b>: needed depth = messages that can arrive at once, summed over the async inputs: 1 per scheduler/caller connection, 1 per health pinger, one response per command source, 1 per internal port or async command. ComQueue inputs count telemetry packets per TlmChan run and an event burst of ${D.options.event_burst}. Override any port with <code>[burst]</code> in a hints file.</li>

@@ -43,6 +43,7 @@ def render(result: Result, console: Optional[Console] = None, verbose: bool = Fa
               f"({len(dep.instances)} instances, {len(dep.connections)} connections, {dep.fpp_files} FPP files)")
     if result.telemetry:
         con.print(f"telemetry: {result.telemetry.lines} samples of {len(result.telemetry.channels)} channels")
+    _provenance(con, dep)
     for n in dep.notes:
         con.print(f"[dim]note: {n}[/dim]")
     if verbose:
@@ -76,6 +77,22 @@ def render(result: Result, console: Optional[Console] = None, verbose: bool = Fa
     con.print(f"[bold red]{c['error']} error(s)[/], [yellow]{c['warning']} warning(s)[/], [cyan]{c['info']} info[/]")
     if cmp:
         _comparison(con, cmp)
+
+
+def _provenance(con: Console, dep) -> None:
+    from .json_out import build_info
+
+    b = build_info(dep)
+    if not b["repos"]:
+        return
+    rev = b["tag"] or b["describe"] or b["commit"]
+    others = len(b["repos"]) - 1
+    con.print(f"[dim]source: {rev}" + (f" ({b['commit']})" if b["tag"] and b["commit"] else "")
+              + (f" + {others} other repositor{'y' if others == 1 else 'ies'}" if others else "") + "[/dim]")
+    for r in b["repos"]:
+        if r["modified"]:
+            shown = ", ".join(r["modified"][:5]) + (f" and {len(r['modified']) - 5} more" if len(r["modified"]) > 5 else "")
+            con.print(f"[yellow]warning:[/] {len(r['modified'])} input file(s) with uncommitted changes in {r['path']}: {shown}")
 
 
 CHANGE_MARK = {"new": "+ NEW ", "worse": "↑ WORSE ", "changed": "~ CHANGED ", "unchanged": "  "}

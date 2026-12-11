@@ -8,7 +8,7 @@ from typing import Optional, Sequence
 
 from rich.console import Console
 
-from . import __version__, baseline, telemetry
+from . import __version__, baseline, provenance, telemetry
 from .analysis import analyze
 from .fpp_loader import FppError, load
 from .hints import Options, load_hints
@@ -40,6 +40,7 @@ def build_parser() -> argparse.ArgumentParser:
     a.add_argument("--fail-on", choices=["error", "warning", "never"], default="error",
                    help="exit non-zero when findings of this severity or worse exist (default: error); "
                         "with --baseline, only new or worsened findings count")
+    a.add_argument("--no-provenance", action="store_true", help="do not record the git commit, tag and uncommitted edits of the sources read")
     a.add_argument("-v", "--verbose", action="store_true", help="print every sized item, not only findings")
     a.add_argument("-q", "--quiet", action="store_true", help="no terminal report")
     return p
@@ -60,6 +61,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             err.print("[yellow]warning:[/] F´ framework not found; pass --fprime-root (analysis will likely fail)")
         dep = load(layout, args.topology, args.exclude, args.fpp, prune_unused=not args.no_prune)
         tel = telemetry.load(args.telemetry) if args.telemetry else None
+        if not args.no_provenance:
+            dep.provenance = provenance.collect([*dep.inputs, *([args.hints] if args.hints else [])])
         result = analyze(dep, opts, tel)
         if args.baseline:
             base = baseline.load(args.baseline)

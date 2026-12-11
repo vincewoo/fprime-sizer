@@ -17,6 +17,18 @@ def profile(dep) -> str:
     return "baremetal" if queued <= 1 and not has_comqueue else "standard"
 
 
+def build_info(dep) -> dict[str, Any]:
+    """Git state of the sources read: the repository holding the deployment first, then the others."""
+    repos = list((dep.provenance or {}).get("repos", []))
+    own = next((r for r in repos if dep.deployment_dir == r["path"] or dep.deployment_dir.startswith(r["path"].rstrip("/") + "/")), None)
+    if own:
+        repos.remove(own)
+        repos.insert(0, own)
+    top = repos[0] if repos else {}
+    return {"commit": top.get("commit"), "tag": top.get("tag"), "describe": top.get("describe"), "branch": top.get("branch"),
+            "modified_inputs": (dep.provenance or {}).get("modified_inputs", 0), "repos": repos}
+
+
 def to_dict(result: Result) -> dict[str, Any]:
     dep = result.deployment
     tel = result.telemetry
@@ -55,6 +67,7 @@ def to_dict(result: Result) -> dict[str, Any]:
         "config_sources": dep.config_sources,
         "telemetry": None if not tel else {"sources": tel.sources, "lines": tel.lines, "channels": len(tel.channels)},
         "comparison": result.comparison.to_dict(result.findings) if result.comparison else None,
+        "build": build_info(dep),
     }
 
 

@@ -316,6 +316,9 @@ def load(layout: ProjectLayout, topology: Optional[str] = None, excludes: Iterab
     dep.config = {k: v for k, v in header_values.items() if k in config_headers.KNOWN_KEYS or k.startswith(("CMD_", "TLMCHAN", "PRMDB", "BUFFERMGR", "FILEDOWNLINK", "TELEM_ID"))
                   or k == "POSIX_THREADS_USE_LINUX_PRIORITIES"}
     dep.config_sources = {k: header_sources.get(k, "") for k in dep.config}
+    headers = [f for d in layout.config_search_dirs() for f in sorted(list(d.glob("*.hpp")) + list(d.glob("*.h")))]
+    dep.inputs = sorted({str(Path(f).resolve()) for f in [*files, *collect_cpp_files(layout), *headers,
+                                                         *([layout.settings_file] if layout.settings_file else [])]})
 
     cpp_text = ""
     for f in collect_cpp_files(layout):

@@ -72,6 +72,7 @@ that contains exactly one deployment, that one is used.</p>
 <tr><td><code>--json FILE</code></td><td>Write the full analysis as JSON. See <a href="ci.html#json-output">JSON output</a>.</td></tr>
 <tr><td><code>--baseline FILE</code></td><td>Compare with an earlier <code>--json</code> output or <code>--html</code> report: findings are marked new, changed or worse, and resolved ones are listed. See <a href="ci.html#baseline">Comparing with a baseline</a>.</td></tr>
 <tr><td><code>--fail-on error|warning|never</code></td><td>Exit with code 1 when findings of this severity or worse exist (default <code>error</code>); with <code>--baseline</code>, only findings that are new or got more severe count</td></tr>
+<tr><td><code>--no-provenance</code></td><td>Do not record the git commit, tag and uncommitted edits of the files read (recorded by default when git is available)</td></tr>
 <tr><td><code>-v</code>, <code>--verbose</code></td><td>Also print every sized item, not just the findings</td></tr>
 <tr><td><code>-q</code>, <code>--quiet</code></td><td>Print no terminal report</td></tr>
 <tr><td><code>--version</code></td><td>Print the version</td></tr>

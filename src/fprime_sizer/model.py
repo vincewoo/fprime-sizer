@@ -143,6 +143,8 @@ class Deployment:
     tlm_packet_sets: dict[str, int] = field(default_factory=dict)  # set name -> #packets
     tlm_packets: list[dict[str, Any]] = field(default_factory=list)  # {set, name, size, channels, unknown}
     notes: list[str] = field(default_factory=list)  # ingestion caveats
+    inputs: list[str] = field(default_factory=list)  # every source file the analysis read
+    provenance: dict[str, Any] = field(default_factory=dict)  # git state of those files (see provenance.py)
     fpp_files: int = 0
 
     def connections_into(self, inst: str, port: Optional[str] = None) -> list[Connection]:

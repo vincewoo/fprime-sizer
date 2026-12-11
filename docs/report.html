@@ -40,8 +40,10 @@
 <h1>Reading the report</h1>
 <p class="lead">A tour of the HTML report, tab by tab. Screenshots are from the <a href="examples/ref-undersized-report.html">demo report</a>;
 each section links to the same tab there.</p>
-<p>The header shows the topology, counts of instances, connections and FPP files, the margin, and whether telemetry
-was used. The chips on the right count findings by severity. <strong>◐ Theme</strong> switches between light and dark.</p>
+<p>The header shows the topology, counts of instances, connections and FPP files, the margin, whether telemetry
+was used, and the source: the tag (or <code>git describe</code>) and commit of the repository holding the deployment.
+If any file the analysis read had uncommitted changes, a yellow banner names it, since the report then describes a
+local edit rather than that commit. The chips on the right count findings by severity. <strong>◐ Theme</strong> switches between light and dark.</p>
 <div class="note"><p>Every tab has its own address. Add <code>#overview</code>, <code>#graph</code>, <code>#queues</code>,
 <code>#buffers</code>, <code>#comqueue</code>, <code>#rategroups</code>, <code>#tables</code> or <code>#about</code>
 to the report's URL to open that tab, for example in a review comment.</p></div>
@@ -128,7 +130,11 @@ PrmDb entries against parameters, and each <code>FW_*_BUFFER_MAX_SIZE</code> aga
 <h2 id="assumptions">Assumptions</h2>
 <figure><img src="assets/img/about.webp" width="1280" height="800" loading="lazy" alt="Assumptions tab.">
 <figcaption><a class="open-demo" href="examples/ref-undersized-report.html#about">Open in the demo →</a></figcaption></figure>
-<p>How this report's estimates were made, with the margin, event burst and backlog cycles it used; the telemetry files
+<p><strong>Sources</strong> lists every git repository the analysis read files from (the project, the F´ framework,
+each library or submodule) with its tag or describe, commit, branch, how many files were read from it, and which of
+them had uncommitted changes. Files the analysis did not read, such as build trees or editor settings, are not
+reported. Pass <code>--no-provenance</code> to leave this out.</p>
+<p>Below that: how this report's estimates were made, with the margin, event burst and backlog cycles it used; the telemetry files
 it read; notes from loading the project (such as skipped files or an auto-detected config directory); and the paths of
 the deployment and the F´ checkout. Check this tab before trusting a number.</p>
 <nav class="pager"><a class="prev" href="examples.html"><small>Previous</small>Example reports</a><a class="next" href="telemetry.html"><small>Next</small>Runtime telemetry</a></nav>

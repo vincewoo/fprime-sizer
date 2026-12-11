@@ -103,6 +103,7 @@ and new under the new one.</p>
 <tr><td><code>pools</code>, <code>comqueues</code>, <code>rate_groups</code>, <code>queue_models</code></td><td>Details behind the corresponding report tabs</td></tr>
 <tr><td><code>instances</code>, <code>connections</code></td><td>The topology</td></tr>
 <tr><td><code>deployment</code>, <code>options</code>, <code>constants</code>, <code>config</code>, <code>telemetry</code></td><td>Inputs and settings</td></tr>
+<tr><td><code>build</code></td><td>Where the sources came from: <code>commit</code>, <code>tag</code>, <code>describe</code> and <code>branch</code> of the repository holding the deployment, <code>modified_inputs</code> (inputs with uncommitted changes), and <code>repos</code> with the same per repository plus the <code>modified</code> files</td></tr>
 <tr><td><code>comparison</code></td><td>With <code>--baseline</code>: counts of new, resolved, changed and unchanged findings, a <code>status</code> per finding (parallel to <code>findings</code>), the baseline values of changed findings, and the resolved findings; <code>null</code> otherwise</td></tr>
 </table></div>
 <p>For example, with <code>jq</code>:</p>
