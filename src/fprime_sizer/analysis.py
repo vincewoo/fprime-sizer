@@ -126,6 +126,11 @@ class _Analyzer:
         if ptype == "Fw.CmdResponse":
             sources = len(self.dep.connections_into(inst.name, "seqCmdBuff")) or n
             return max(1, sources), f"one response per outstanding command; {sources} command sources"
+        if ptype == "Fw.PrmSet":
+            # Components call prmSet only from their PARAM_SAVE command handler.
+            sources = sum(len(self.dep.connections_into(d.name, "seqCmdBuff")) for d in self.dep.by_component("Svc.CommandDispatcher"))
+            b = min(n, max(1, sources))
+            return b, f"one parameter save per command in flight: {max(1, sources)} command source(s), {n} components connected"
         if inst.component == "Svc.ComQueue" and port.name == "comPacketQueueIn":
             total, parts = 0, []
             for c in conns:

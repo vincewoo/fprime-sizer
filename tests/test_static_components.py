@@ -1,6 +1,6 @@
 from fprime_sizer.analysis import analyze
 from fprime_sizer.hints import Options
-from fprime_sizer.model import Connection, Deployment, Instance
+from fprime_sizer.model import AsyncPort, Connection, Deployment, Instance
 
 
 def _dep(**config) -> Deployment:
@@ -108,3 +108,25 @@ def test_report_profile_is_baremetal_only_for_passive_designs_without_comqueue()
     d.instances.pop("x")
     d.instances["cq"] = Instance("cq", "Svc.ComQueue", "passive", "App")
     assert profile(d) == "standard"
+
+
+def _prmdb_dep(n_clients, n_sources, queue=3):
+    d = _dep()
+    d.instances["db"] = Instance("db", "Svc.PrmDb", "active", "App", queue_size=queue,
+                                 async_ports=[AsyncPort("setPrm", "general", "Fw.PrmSet", 1, "assert", None, 512)])
+    d.instances["disp"] = Instance("disp", "Svc.CommandDispatcher", "active", "App")
+    for i in range(n_clients):
+        d.instances[f"c{i}"] = Instance(f"c{i}", "App.C", "passive", "App")
+        d.connections.append(Connection(f"c{i}", "prmSetOut", 0, "db", "setPrm", 0, "Fw.PrmSet", "async", "assert", "", False, False))
+    for i in range(n_sources):
+        d.connections.append(Connection(f"seq{i}", "comCmdOut", 0, "disp", "seqCmdBuff", i, "Fw.Com", "async", "assert", "", False, False))
+    return analyze(d)
+
+
+def test_param_saves_are_bounded_by_command_sources_not_connected_components():
+    r = _prmdb_dep(n_clients=10, n_sources=2)
+    model = {m["port"]: m["burst"] for m in r.queue_models["db"]}
+    assert model["setPrm"] == 2
+    assert "Q001" not in {f.rule for f in r.findings}
+    r = _prmdb_dep(n_clients=1, n_sources=3)
+    assert {m["port"]: m["burst"] for m in r.queue_models["db"]}["setPrm"] == 1
