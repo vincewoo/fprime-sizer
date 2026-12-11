@@ -131,7 +131,33 @@ class _Analyzer:
             return total, "; ".join(parts)
         if ptype == "Svc.Sched":
             return n, f"{n} scheduler call(s) per cycle"
+        if inst.component == "Svc.DpManager" and ptype in ("Fw.DpSend", "Fw.DpRequest"):
+            return self.dp_producer_burst(inst, port.name)
+        if inst.component == "Svc.BufferAccumulator" and port.name == "bufferSendInFill":
+            total, parts = 0, []
+            for c in conns:
+                src = self.dep.instances.get(c.src)
+                if src is not None and src.component == "Svc.DpManager":
+                    b, why = self.dp_producer_burst(src, "productSendIn")
+                    parts.append(f"{src.short}: {why}")
+                else:
+                    b = 1
+                total += b
+            return max(total, n), "; ".join(parts) or f"one message per connected caller ({n})"
         return n, f"one message per connected caller ({n})"
+
+    def dp_producer_burst(self, dpmgr: Instance, port_name: str) -> tuple[int, str]:
+        """A producer may send all of its data product containers back to back."""
+        total, parts, seen = 0, [], set()
+        for c in self.dep.connections_into(dpmgr.name, port_name):
+            if c.src in seen:
+                continue
+            seen.add(c.src)
+            p = self.dep.instances.get(c.src)
+            k = max(p.n_containers if p else 0, 1)
+            total += k
+            parts.append(f"{c.src.split('.')[-1]} {k}")
+        return max(total, 1), "all containers sent at once (" + ", ".join(parts) + ")"
 
     def com_source_burst(self, src: str) -> tuple[int, str]:
         s = self.dep.instances.get(src)
@@ -178,7 +204,7 @@ class _Analyzer:
             )
             self.mem(inst.group, "queues", inst.name, cur_mem, sug_mem)
             if status == "low":
-                sev = "error" if assert_short and need >= 1.5 * inst.queue_size else "warning"
+                sev = "error" if assert_short else "warning"
                 full = ", ".join(sorted({c["queue_full"] for c in contribs if c["burst"]}))
                 self.find(
                     "Q001", sev, "queue", inst.name, "Queue smaller than worst-case burst",

@@ -41,6 +41,7 @@ class Instance:
     n_channels: int = 0
     n_events: int = 0
     n_params: int = 0
+    n_containers: int = 0  # data product containers the component can produce
     tlm_bytes: int = 0  # serialized bytes of all channels (id + time + value)
     max_event_args: int = 0
     max_channel_size: int = 0

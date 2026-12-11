@@ -507,6 +507,7 @@ def _fill_component(ld: _Loader, inst: Instance, comp, enum_size: int, index_siz
         s = ld.params_size(getattr(node, "params", []), ld.lookup_int("FW_LOG_STRING_MAX_SIZE")) or 0
         max_ev = max(max_ev, s)
     inst.max_event_args = max_ev
+    inst.n_containers = len(getattr(comp, "container_map", None) or {})
     # Params
     max_p = 0
     for p in comp.param_map.values():
