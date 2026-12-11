@@ -50,6 +50,27 @@ def test_bin_initializer_and_consts():
     assert cppexpr.extract_bin_initializers(code) == {"BINS": {"0": {"bufferSize": "ALLOC", "numBuffers": "20"}}}
 
 
+def test_bins_in_struct_initializer():
+    code = """
+    struct Config { Svc::BufferManager::BufferBins bins; U16 id; };
+    static const Config small = { .bins = { { 64 * KB, 4 }, { 1024, 8 } }, .id = 3 };
+    static const Config dp = {
+        .bins = { { Fw::DpContainer::getPacketSizeForDataSize(Cfg::Size), Cfg::Count } },
+        .id = 4
+    };
+    """
+    got = cppexpr.extract_bin_initializers(code)
+    assert got["small.bins"] == {"0": {"bufferSize": "64 * KB", "numBuffers": "4"}, "1": {"bufferSize": "1024", "numBuffers": "8"}}
+    assert got["dp.bins"] == {"0": {"bufferSize": "Fw::DpContainer::getPacketSizeForDataSize(Cfg::Size)", "numBuffers": "Cfg::Count"}}
+
+
+def test_dp_packet_size_for_data_size():
+    r = {"Fw.DpContainer.MIN_PACKET_SIZE": 67, "Cfg.Size": 1000}.get
+    assert cppexpr.evaluate("Fw::DpContainer::getPacketSizeForDataSize(Cfg::Size)", r) == 1067
+    assert cppexpr.evaluate("2 * Fw::DpContainer::getPacketSizeForDataSize(Cfg::Size + 8)", r) == 2150
+    assert cppexpr.evaluate("Fw::DpContainer::getPacketSizeForDataSize(Unknown)", r) is None
+
+
 def test_expand_entry_code_loop_and_alias():
     code = """
     for (FwIndexType i = 0; i < Svc::ComQueue::COM_PORT_COUNT; i++) {

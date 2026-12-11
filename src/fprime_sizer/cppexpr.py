@@ -19,6 +19,7 @@ Resolver = Callable[[str], Optional[int]]
 _IDENT = re.compile(r"(?<![\w.])((?:::)?[A-Za-z_]\w*(?:\s*(?:::|\.)\s*[A-Za-z_]\w*)*)")
 _INT = re.compile(r"\b(0[xX][0-9a-fA-F]+|\d+)([uUlL]*)\b")
 _CAST = re.compile(r"static_cast\s*<[^>]*>")
+_DP_PACKET_SIZE = re.compile(r"(?:\bFw\s*::\s*)?\bDpContainer\s*::\s*getPacketSizeForDataSize\s*\(")
 _CSTYLE_CAST = re.compile(r"\(\s*(?:const\s+)?(?:U8|U16|U32|U64|I8|I16|I32|I64|FwSizeType|FwIndexType|size_t|unsigned|int|NATIVE_UINT_TYPE|NATIVE_INT_TYPE)\s*\)")
 
 _BINOPS = {
@@ -64,6 +65,8 @@ def evaluate(expr: str, resolve: Resolver) -> Optional[int]:
         return None
     text = _CAST.sub("", text)
     text = _CSTYLE_CAST.sub("", text)
+    # Fw::DpContainer::getPacketSizeForDataSize(n) == MIN_PACKET_SIZE + n
+    text = _DP_PACKET_SIZE.sub("(Fw::DpContainer::MIN_PACKET_SIZE + ", text)
     # Integer literals: strip suffixes, normalise hex
     text = _INT.sub(lambda m: str(_int_literal(m.group(1))), text)
 
@@ -211,13 +214,33 @@ _FOR_LOOP = re.compile(
     r"for\s*\(\s*(?:[\w:]+\s+)?(\w+)\s*=\s*([^;]+?)\s*;\s*\1\s*<\s*([^;]+?)\s*;[^)]*\)\s*\{([^{}]*)\}", re.S)
 
 
+_BIN_PAIR = re.compile(r"\{\s*((?:[^,{}()]|\([^()]*(?:\([^()]*\)[^()]*)*\))+?)\s*,\s*((?:[^,{}()]|\([^()]*\))+?)\s*\}")
+_STRUCT_INIT = re.compile(r"\b(\w+)\s*=\s*\{")
+
+
+def _bin_pairs(body: str) -> dict[str, dict[str, str]]:
+    return {str(i): {"bufferSize": s.strip(), "numBuffers": c.strip()} for i, (s, c) in enumerate(_BIN_PAIR.findall(body))}
+
+
 def extract_bin_initializers(code: str) -> dict[str, dict[str, dict[str, str]]]:
-    """``BufferBins NAME = {{size, count}, ...};`` -> {NAME: {"0": {"bufferSize": .., "numBuffers": ..}, ...}}."""
+    """Bin tables keyed by variable name.
+
+    ``BufferBins NAME = {{size, count}, ...};`` gives NAME; a struct initializer with a ``.bins`` member,
+    ``Config NAME = { .bins = {{size, count}}, ... };``, gives ``NAME.bins``.
+    """
+    code = strip_comments(code)
     out: dict[str, dict[str, dict[str, str]]] = {}
-    for name, body in _BIN_INIT.findall(strip_comments(code)):
-        pairs = re.findall(r"\{\s*([^,{}]+?)\s*,\s*([^,{}]+?)\s*\}", body)
+    for name, body in _BIN_INIT.findall(code):
+        pairs = _bin_pairs(body)
         if pairs:
-            out[name] = {str(i): {"bufferSize": s, "numBuffers": c} for i, (s, c) in enumerate(pairs)}
+            out[name] = pairs
+    for m in _STRUCT_INIT.finditer(code):
+        body = _block_at(code, m.end() - 1)
+        b = re.search(r"\.\s*bins\s*=\s*\{", body or "")
+        if b:
+            pairs = _bin_pairs(_block_at(body, b.end() - 1) or "")
+            if pairs:
+                out[m.group(1) + ".bins"] = pairs
     return out
 
 

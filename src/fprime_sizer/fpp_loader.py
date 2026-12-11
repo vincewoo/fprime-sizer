@@ -576,6 +576,21 @@ def _buffer_forwards(ld: _Loader, comp, cache: dict[str, dict[str, list[str]]]) 
     return out
 
 
+DP_HASH_SIZE = 4  # CRC32 digest, F´'s default HASH_DIGEST_LENGTH
+
+
+def _dp_packet_overhead(ld: _Loader) -> Optional[int]:
+    """Fw::DpContainer header plus header and data hashes: packet size minus data size."""
+    user = ld.lookup_int("Fw.DpCfg.CONTAINER_USER_DATA_SIZE")
+    if user is None:
+        return None
+    sizes = [ld.alias_size(t, -1) for t in ("FwPacketDescriptorType", "FwDpIdType", "FwDpPriorityType", "Fw.DpCfg.ProcType",
+                                            "Fw.DpState", "FwSizeStoreType")]
+    if min(sizes) < 0:
+        return None
+    return sum(sizes) + TIME_SIZE + user + 2 * DP_HASH_SIZE
+
+
 def _with_cpp_consts(base_res: Callable[[str], Optional[int]], cpp_consts: dict[str, str]) -> Callable[[str], Optional[int]]:
     """Fall back to constants defined in the topology C++ (``static const U32 X = 1024;``)."""
     def res(name: str) -> Optional[int]:
@@ -596,12 +611,22 @@ def _buffer_pool(ld: _Loader, dep: Deployment, inst: Instance, cpp_text: str) ->
         # Older style: bins set in the topology .cpp, passed to <inst>.setup(..., binsVar)
         for args in inst.settings.get("calls", {}).get("setup", []):
             if args:
-                var = args[-1].split("::")[-1].split(".")[-1].strip("&* ")
+                last = args[-1].split("::")[-1].strip("&* ")
+                var = last.split(".")[-1]
                 sub = "\n".join(line for line in cpp_text.splitlines() if var in line)
-                raw = cppexpr.extract_bins(sub) or cppexpr.extract_bin_initializers(cpp_text).get(var, {})
+                inits = cppexpr.extract_bin_initializers(cpp_text)
+                raw = cppexpr.extract_bins(sub) or inits.get(var, {}) or inits.get(last, {})
                 if raw:
                     break
     res = _with_cpp_consts(ld.resolver(scopes), cppexpr.extract_cpp_consts(cpp_text + "\n" + code))
+    overhead = _dp_packet_overhead(ld)
+    if overhead is not None:
+        base_res = res
+
+        def res(name: str) -> Optional[int]:
+            if name.replace("::", ".").endswith("DpContainer.MIN_PACKET_SIZE"):
+                return overhead
+            return base_res(name)
 
     indexed = []
     for idx_expr, fields in raw.items():

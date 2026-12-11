@@ -25,3 +25,25 @@ def test_ref_deployment():
     assert sorted(r.divider for r in d.rate_groups) == [1, 2, 4]
     r = analyze(d)
     assert r.counts()["error"] == 0
+
+
+def test_dp_packet_overhead_matches_fprime():
+    import fprime_sizer.fpp_loader as loader
+    from fprime_sizer.project import discover
+
+    seen = []
+    orig = loader._buffer_pool
+
+    def spy(ld, *args):
+        seen.append((loader._dp_packet_overhead(ld), ld.alias_size("FwSizeStoreType", -1)))
+        return orig(ld, *args)
+
+    loader._buffer_pool = spy
+    try:
+        loader.load(discover(REF))
+    finally:
+        loader._buffer_pool = orig
+    # Fw::DpContainer::Header::SIZE = descriptor 2 + id 4 + priority 4 + time 11 + proc type 1 + user data 32
+    # + state 1 + FwSizeStoreType, plus two CRC32 digests
+    overhead, size_store = seen[0]
+    assert overhead == 55 + size_store + 8
