@@ -17,6 +17,7 @@
   };
   const STATUS = {
     low: { label: "Too small", icon: "▼", color: "--status-critical" },
+    risk: { label: "At risk", icon: "▲", color: "--status-warning" },
     high: { label: "Oversized", icon: "▲", color: "--series-1" },
     ok: { label: "OK", icon: "✓", color: "--status-good" },
     unknown: { label: "Unknown", icon: "?", color: "--text-secondary" },
@@ -28,6 +29,16 @@
 
   const findingsFor = (target) => D.findings.filter((f) => f.target === target);
   const instByName = Object.fromEntries(D.instances.map((i) => [i.name, i]));
+  // Queues that pass the burst model but can still overflow (buffer pools, link fan-out) show as at risk.
+  const QUEUE_RISK_RULES = new Set(["Q005", "Q006"]);
+  for (const i of D.items) {
+    if (i.category !== "queue" || i.status === "low") continue;
+    const risk = findingsFor(i.target).filter((f) => QUEUE_RISK_RULES.has(f.rule));
+    if (risk.length) {
+      i.status = "risk";
+      i.risk_suggested = Math.max(...risk.map((f) => f.suggested || 0)) || null;
+    }
+  }
 
   // ---------------------------------------------------------------- tooltip
   const tip = $("#tooltip");
@@ -80,12 +91,13 @@
     const saving = D.items.filter((i) => i.memory_current != null && i.memory_suggested != null && i.status === "high")
       .reduce((a, i) => a + Math.max(0, i.memory_current - i.memory_suggested), 0);
     const low = D.items.filter((i) => i.status === "low").length;
+    const risk = D.items.filter((i) => i.status === "risk").length;
     const queues = D.items.filter((i) => i.category === "queue").length;
     const pools = D.pools.length;
     const t = [
       ["Sized resources RAM", fmtB(mem.total), "queues, stacks, pools, ComQueue, TlmChan"],
       ["Possible savings", fmtB(saving), "from items flagged oversized"],
-      ["Undersized items", String(low), "estimated need above current size"],
+      ["Undersized items", String(low), "estimated need above current size" + (risk ? ` · ${risk} more at risk` : "")],
       baremetal
         ? ["Static buffers", fmtB(D.items.filter((i) => i.category === "static-memory" || i.category === "buffer-pool").reduce((a, i) => a + (i.memory_current || 0), 0)),
            [[D.items.filter((i) => i.category === "static-memory").length, "static memory block set"], [pools, "buffer pool"], [D.items.filter((i) => i.category === "tlm-packet").length, "telemetry packet"], [queues, "queue"]]
@@ -152,13 +164,13 @@
     return `<table class="t"><thead><tr><th>${opts.first || "Item"}</th>${opts.extraHead || ""}<th class="num">Current</th><th class="num">Needed</th><th>Need vs current</th><th class="num">Suggested</th><th>Status</th><th class="num">Memory</th><th class="num">At suggested</th><th>Basis</th></tr></thead><tbody>` +
       items.map((i) => `<tr class="${opts.click ? "clickable" : ""}" data-inst="${esc(i.target)}"><td class="mono">${esc(opts.labelFn ? opts.labelFn(i) : i.label)}</td>${opts.extraCell ? opts.extraCell(i) : ""}
         <td class="num">${fmt(i.current)}</td><td class="num">${fmt(i.needed)}${i.observed != null ? `<div class="small">obs. ${fmt(i.observed)}</div>` : ""}</td><td>${ubar(i.current, i.needed, i.suggested)}</td>
-        <td class="num"><b>${fmt(i.suggested)}</b></td><td>${statusBadge(i.status)}</td><td class="num">${fmtB(i.memory_current)}</td><td class="num">${fmtB(i.memory_suggested)}</td><td class="basis">${esc(i.basis)}</td></tr>`).join("") + "</tbody></table>";
+        <td class="num"><b>${fmt(i.suggested)}</b>${i.risk_suggested ? `<div class="small" title="Depth that rules out overflow from buffer pools or link reads; see the findings">risk ${fmt(i.risk_suggested)}</div>` : ""}</td><td>${statusBadge(i.status)}</td><td class="num">${fmtB(i.memory_current)}</td><td class="num">${fmtB(i.memory_suggested)}</td><td class="basis">${esc(i.basis)}</td></tr>`).join("") + "</tbody></table>";
   }
   function wireClicks(root) {
     $$("tr.clickable", root).forEach((tr) => tr.addEventListener("click", () => { selectTab("graph"); focusNode(tr.dataset.inst); }));
   }
 
-  const statusOrder = { low: 0, high: 1, unknown: 2, ok: 3 };
+  const statusOrder = { low: 0, risk: 1, high: 2, unknown: 3, ok: 4 };
   const queues = D.items.filter((i) => i.category === "queue").sort((a, b) => statusOrder[a.status] - statusOrder[b.status] || a.target.localeCompare(b.target));
   $("#queues-body").innerHTML = itemTable(queues, {
     first: "Instance", click: true, labelFn: (i) => i.target,
@@ -209,11 +221,11 @@
   (function rgs() {
     if (!D.rate_groups.length) { $("#rategroups-body").innerHTML = `<p class="hint">No rate groups found.</p>`; return; }
     const note = dep.base_rate_inferred ? `<p class="hint">Driver tick inferred as ${dep.base_rate_hz} Hz from the rate group names and dividers (pass <code>--base-rate-hz</code> to override).</p>` : dep.base_rate_assumed ? `<p class="hint">Rates assume a 1 Hz driver tick (pass <code>--base-rate-hz</code> for real rates); dividers come from the deployment's <code>DividerSet</code>.</p>` : "";
-    $("#rategroups-body").innerHTML = note + `<table class="t"><thead><tr><th>Rate group</th><th>Driver</th><th class="num">Divider</th><th class="num">Rate</th><th class="num">Priority</th><th>Members (in call order)</th><th>Findings</th></tr></thead><tbody>` +
+    $("#rategroups-body").innerHTML = note + `<table class="t"><thead><tr><th>Rate group</th><th>Driver</th><th class="num">Divider</th><th class="num">Rate</th><th class="num">Priority</th><th class="num">Core</th><th>Members (in call order)</th><th>Findings</th></tr></thead><tbody>` +
       D.rate_groups.map((r) => `<tr class="clickable" data-inst="${esc(r.instance)}"><td class="mono">${esc(r.instance)}</td><td class="mono">${esc(r.driver ? short(r.driver) + (r.driver_index != null ? `[${r.driver_index}]` : "") : "–")}</td>
-        <td class="num">${fmt(r.divider)}</td><td class="num">${r.rate_hz ? r.rate_hz.toPrecision(3) + " Hz" : "–"}</td><td class="num">${fmt(r.priority)}</td>
+        <td class="num">${fmt(r.divider)}</td><td class="num">${r.rate_hz ? r.rate_hz.toPrecision(3) + " Hz" : "–"}</td><td class="num">${fmt(r.priority)}</td><td class="num">${instByName[r.instance] && instByName[r.instance].cpu != null ? instByName[r.instance].cpu : "any"}</td>
         <td class="mono small">${r.members.map(([i, p], k) => `${k}: ${esc(i)}.${esc(p)}${instByName[i] && instByName[i].kind !== "passive" ? " (async)" : ""}`).join("<br>")}</td>
-        <td>${findingsFor(r.instance).map((f) => sevBadge(f.severity) + " " + esc(f.title)).join("<br>") || "–"}</td></tr>`).join("") + "</tbody></table>";
+        <td>${findingsFor(r.instance).map((f) => `<div title="${esc(f.message)}">${sevBadge(f.severity)} ${esc(f.title)}</div>`).join("") || "–"}</td></tr>`).join("") + "</tbody></table>";
     wireClicks($("#rategroups-body"));
   })();
 
@@ -286,7 +298,9 @@
     const w = worst[i.name];
     const mark = w === 3 ? "✖ " : w === 2 ? "▲ " : "";
     let l = mark + short(i.name);
-    if (i.queue_size != null) l += `\nQ ${i.queue_size}` + (queueItem[i.name] && queueItem[i.name].suggested != null && queueItem[i.name].status !== "ok" ? ` → ${queueItem[i.name].suggested}` : "");
+    const qi = queueItem[i.name];
+    const target = qi && (qi.status === "risk" ? qi.risk_suggested : qi.status !== "ok" ? qi.suggested : null);
+    if (i.queue_size != null) l += `\nQ ${i.queue_size}` + (target != null ? ` → ${target}` : "");
     if (poolItem[i.name]) l += `\n${poolItem[i.name].current} bufs · ${fmtB(poolItem[i.name].memory_current)}`;
     return l;
   }
@@ -428,7 +442,9 @@
     let h = `<h3>${esc(i.name)}</h3><div class="small">${esc(i.component)} · ${esc(i.kind)}${i.location ? ` · <span class="mono">${esc(i.location.split("/").slice(-2).join("/"))}</span>` : ""}</div>`;
     h += `<div class="kv">`;
     if (i.queue_size != null) h += `<div>Queue</div><div>${i.queue_size} msgs × ${fmtB(i.msg_size)}${q ? ` · ${statusBadge(q.status)}` : ""}</div>`;
-    if (q) h += `<div>Needed</div><div>${fmt(q.needed)} → suggest <b>${fmt(q.suggested)}</b></div><div>Queue RAM</div><div>${fmtB(q.memory_current)} (at suggested ${fmtB(q.memory_suggested)})</div>`;
+    if (q) h += `<div>Needed</div><div>${fmt(q.needed)} → suggest <b>${fmt(q.suggested)}</b></div>`
+      + (q.risk_suggested ? `<div>At risk</div><div>can overflow below <b>${fmt(q.risk_suggested)}</b> (see findings)</div>` : "")
+      + `<div>Queue RAM</div><div>${fmtB(q.memory_current)} (at suggested ${fmtB(q.memory_suggested)})</div>`;
     if (i.stack_size != null) h += `<div>Stack</div><div>${fmtB(i.stack_size)}</div>`;
     if (i.priority != null) h += `<div>Priority</div><div>${i.priority}${i.cpu != null ? ` · cpu ${i.cpu}` : ""}</div>`;
     h += `<div>Dictionary</div><div>${cnt(i)}</div></div>`;

@@ -84,6 +84,10 @@ burst, <strong>Suggested</strong> is needed × margin rounded to a convenient nu
 (fill) with the current depth (tick). <strong>Memory</strong> is depth × message size, now and at the suggested depth.
 The <strong>Basis</strong> column shows how the burst adds up, for example <code>PingReturn=13 + (async commands)=1</code>.
 See <a href="how-it-works.html#message-queues">How sizes are estimated</a>.</p>
+<p><strong>At risk</strong> marks a queue that is deep enough for one burst but can still overflow: more buffers from
+a pool can reach it than it holds (<code>Q005</code>), or one link read can release more messages than it holds
+(<code>Q006</code>). The depth that rules this out is shown under the suggestion as <em>risk N</em>, and the findings
+explain the path.</p>
 
 <h2 id="buffer-pools">Buffer pools</h2>
 <figure><img src="assets/img/buffers.webp" width="1280" height="800" loading="lazy" alt="Buffer pool card with bins, clients and findings.">
@@ -107,8 +111,9 @@ when there is one.</p>
 <h2 id="rate-groups">Rate groups</h2>
 <figure><img src="assets/img/rategroups.webp" width="1280" height="800" loading="lazy" alt="Rate groups table.">
 <figcaption><a class="open-demo" href="examples/ref-undersized-report.html#rategroups">Open in the demo →</a></figcaption></figure>
-<p>Each rate group with its driver output, divider, rate, priority, members in call order (async members are marked),
-and findings. Rates are only exact when you pass <code>--base-rate-hz</code>; otherwise a 1 Hz tick is assumed and
+<p>Each rate group with its driver output, divider, rate, priority, the core it is pinned to (<em>any</em> when the
+scheduler chooses), members in call order (async members are marked), and findings; hover a finding for its full
+text. Rates are only exact when you pass <code>--base-rate-hz</code>; otherwise a 1 Hz tick is assumed and
 timing checks are skipped.</p>
 
 <h2 id="config-tables">Config &amp; tables</h2>
