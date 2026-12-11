@@ -1,0 +1,3 @@
+module Fw {
+  port Tick
+}

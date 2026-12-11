@@ -28,6 +28,7 @@ def build_parser() -> argparse.ArgumentParser:
     a.add_argument("--config-dir", help="project config dir overriding F´ default/config")
     a.add_argument("--lib", action="append", default=[], help="extra library directory with FPP (repeatable)")
     a.add_argument("--exclude", action="append", default=[], help="glob of .fpp files to skip (repeatable)")
+    a.add_argument("--no-prune", action="store_true", help="analyze every .fpp file found instead of only those the deployment reaches")
     a.add_argument("--fpp", action="append", default=[], help="extra .fpp file to include (repeatable)")
     a.add_argument("--telemetry", "-t", action="append", default=[], help="GDS log dir or channel.log/CSV file (repeatable)")
     a.add_argument("--hints", help="TOML hints file refining the sizing model")
@@ -55,7 +56,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         layout = discover(args.deployment, args.fprime_root, args.project_root, args.config_dir, args.lib)
         if layout.fprime_root is None:
             err.print("[yellow]warning:[/] F´ framework not found; pass --fprime-root (analysis will likely fail)")
-        dep = load(layout, args.topology, args.exclude, args.fpp)
+        dep = load(layout, args.topology, args.exclude, args.fpp, prune_unused=not args.no_prune)
         tel = telemetry.load(args.telemetry) if args.telemetry else None
         result = analyze(dep, opts, tel)
     except (FppError, FileNotFoundError, ValueError) as e:

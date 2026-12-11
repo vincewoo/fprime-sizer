@@ -10,7 +10,7 @@ import math
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
-from . import config_headers, cppexpr
+from . import config_headers, cppexpr, prune
 from .model import AsyncPort, BufferBin, BufferPool, ComQueueConfig, ComQueueEntry, Connection, Deployment, Instance, RateGroup
 from .project import ProjectLayout, collect_cpp_files, collect_fpp_files
 
@@ -228,11 +228,17 @@ class _Loader:
         return "unknown", None, None
 
 
-def load(layout: ProjectLayout, topology: Optional[str] = None, excludes: Iterable[str] = (), extra_fpp: Iterable[str] = ()) -> Deployment:
+def load(layout: ProjectLayout, topology: Optional[str] = None, excludes: Iterable[str] = (), extra_fpp: Iterable[str] = (),
+         prune_unused: bool = True) -> Deployment:
     fpp = _import_fpp()
     files = collect_fpp_files(layout, excludes, extra_fpp)
     if not files:
         raise FppError(f"No .fpp files found for {layout.deployment_dir}")
+    n_pruned = 0
+    if prune_unused:
+        cpp = "\n".join(cppexpr.strip_comments(f.read_text(errors="ignore")) for f in collect_cpp_files(layout) if f.is_file())
+        res = prune.prune(files, prune.default_roots(layout, files, extra_fpp), cpp_text=cpp)
+        files, n_pruned = res.kept, len(res.dropped)
     model = fpp.analyze([str(f) for f in files])
     if model.has_errors:
         diags = [str(d) for d in model.diagnostics][:12]
@@ -257,6 +263,8 @@ def load(layout: ProjectLayout, topology: Optional[str] = None, excludes: Iterab
         toolchain=layout.toolchain,
     )
     dep.notes += layout.notes
+    if n_pruned:
+        dep.notes.append(f"Skipped {n_pruned} .fpp files the deployment does not reference (--no-prune to keep them)")
     for name in FPP_CONSTANTS:
         v = ld.lookup_int(name)
         if v is not None:

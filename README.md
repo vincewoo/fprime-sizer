@@ -47,6 +47,7 @@ them with `--fprime-root`, `--project-root`, `--config-dir` and `--lib`.
 | `--base-rate-hz HZ` | Rate of the rate-group driver's input tick (enables timing checks) |
 | `--html FILE` / `--json FILE` | Write the HTML report / JSON results |
 | `--exclude DIR`, `--fpp FILE` | Leave out FPP sources / add extra ones |
+| `--no-prune` | Analyze every `.fpp` file found. By default, files the deployment never references are skipped, since unused library files often clash |
 | `--fail-on error\|warning\|never` | Exit code policy for CI (default `error`) |
 | `-v` / `-q` | Print sizing tables too / print the summary only |
 
