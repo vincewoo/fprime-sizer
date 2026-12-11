@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>fprime-sizer: sizing analyzer for F´ deployments</title>
+<meta name="description" content="fprime-sizer checks the queue depths, buffer pools, ComQueue entries, framework tables and rate groups of an F´ v4 deployment, with an interactive demo report.">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,400,500,700%7CRoboto+Mono:400,700&display=fallback">
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/site.js"></script>
+</head>
+<body>
+<header class="topbar">
+  <button class="btn menu-btn" id="menu-btn" aria-expanded="false" aria-controls="sidebar">☰ Menu</button>
+  <a class="brand" href="index.html">fprime-sizer <span>User Guide</span></a>
+  <div class="spacer"></div>
+  <a class="top-link" href="examples/ref-undersized-report.html">Live demo</a>
+  <a class="top-link" href="https://github.com/vincewoo/fprime-sizer">GitHub</a>
+  <button class="btn" id="theme-btn" title="Toggle light/dark">◐ Theme</button>
+</header>
+<div class="layout">
+<nav class="sidebar" id="sidebar" aria-label="Guide">
+<h4>Start</h4>
+<a href="index.html" aria-current="page">Overview</a>
+<a href="getting-started.html">Getting started</a>
+<a href="examples.html">Example reports</a>
+<h4>Guide</h4>
+<a href="report.html">Reading the report</a>
+<a href="telemetry.html">Runtime telemetry</a>
+<a href="hints.html">Hints file</a>
+<a href="ci.html">Using it in CI</a>
+<h4>Reference</h4>
+<a href="how-it-works.html">How sizes are estimated</a>
+<a href="rules.html">Rules</a>
+<a href="cli.html">Command line</a>
+</nav>
+<main>
+<section class="hero">
+  <div>
+    <h1>Size your F´ deployment before it runs out of room</h1>
+    <p class="lead">fprime-sizer reads an F´ v4 deployment's FPP model, phase code and config headers, checks every
+    queue depth, buffer pool and framework table against what the topology can actually send it, and suggests a size
+    for each one.</p>
+    <div class="actions">
+      <a class="button" href="examples/ref-undersized-report.html">Open the live demo report</a>
+      <a class="button secondary" href="getting-started.html">Get started</a>
+    </div>
+  </div>
+  <a href="examples/ref-undersized-report.html"><img src="assets/img/overview.webp" width="1280" height="800"
+     alt="The Overview tab of an fprime-sizer report: summary tiles, a memory bar chart by subtopology, and a list of findings."></a>
+</section>
+
+<h2 id="what-it-checks">What it checks</h2>
+<div class="features">
+  <div class="feature"><h3>Message queues</h3><p>Queue depth of every active and queued component against a burst model of its async inputs.</p></div>
+  <div class="feature"><h3>Buffer pools</h3><p>BufferManager bins (size and count) against what each connected client requests and can hold in flight.</p></div>
+  <div class="feature"><h3>ComQueue</h3><p>Depth of each priority-queue entry against the packets its source produces per downlink cycle.</p></div>
+  <div class="feature"><h3>Framework tables</h3><p>Command dispatch and sequencer tables, TlmChan hash buckets, PrmDb entries and <code>FW_*_BUFFER_MAX_SIZE</code>.</p></div>
+  <div class="feature"><h3>Rate groups</h3><p>Rate-monotonic priorities, and with telemetry, execution time against the period and cycle slips.</p></div>
+  <div class="feature"><h3>Memory</h3><p>Estimated static RAM of queues, stacks, pools, ComQueue and the telemetry store, with possible savings.</p></div>
+</div>
+<p>It works from source: <strong>no Java and no <code>fprime-util generate</code> build step</strong>. The FPP model is read
+with the native <code>fprime-fpp-python</code> bindings, the same analyzer F´ v4 builds with. Add a GDS log and it
+also uses <a href="telemetry.html">runtime telemetry</a> (high-water marks, drops, cycle slips) to confirm or tighten
+the static estimates.</p>
+
+<h2 id="try-the-demo-reports">Try the demo reports</h2>
+<p>Both reports analyze F´'s upstream <code>Ref</code> deployment. Each is a single self-contained HTML file that works
+offline. <a href="examples.html">Example reports</a> walks through what each one shows.</p>
+<div class="cards">
+  <a class="card" href="examples/ref-report.html">
+    <img src="assets/img/ref-overview.webp" width="1280" height="800" alt="" loading="lazy">
+    <div class="body">
+      <h3>Ref, as shipped</h3>
+      <p>Static analysis only. No errors; ten notes about settings that are larger than they need to be.</p>
+      <div class="chips"><span class="chip"><span class="dot good"></span>0 errors</span><span class="chip">0 warnings</span><span class="chip"><span class="dot info"></span>10 infos</span></div>
+    </div>
+  </a>
+  <a class="card" href="examples/ref-undersized-report.html">
+    <img src="assets/img/buffers.webp" width="1280" height="800" alt="" loading="lazy">
+    <div class="body">
+      <h3>Ref with sizing mistakes + telemetry</h3>
+      <p>Seven settings shrunk on purpose, analyzed with a synthetic GDS log. Shows every kind of finding.</p>
+      <div class="chips"><span class="chip"><span class="dot crit"></span>6 errors</span><span class="chip"><span class="dot warn"></span>5 warnings</span><span class="chip"><span class="dot info"></span>6 infos</span></div>
+    </div>
+  </a>
+</div>
+
+<h2 id="quick-start">Quick start</h2>
+<pre><code>pip install git+https://github.com/vincewoo/fprime-sizer
+fprime-sizer analyze path/to/MyDeployment --html report.html</code></pre>
+<p>The F´ framework, project root, config directory and libraries are found from the project's
+<code>settings.ini</code>. Continue with <a href="getting-started.html">Getting started</a>.</p>
+<nav class="pager"><a class="next" href="getting-started.html"><small>Next</small>Getting started</a></nav>
+<p class="footer">fprime-sizer · <a href="https://github.com/vincewoo/fprime-sizer">source on GitHub</a> · Apache-2.0. F´ (F Prime) is NASA/JPL's open-source flight software framework; this project is not affiliated with it.</p>
+</main>
+</div>
+</body>
+</html>
