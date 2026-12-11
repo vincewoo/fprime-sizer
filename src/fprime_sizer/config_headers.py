@@ -19,6 +19,8 @@ KNOWN_KEYS = {
     "BUFFERMGR_MAX_NUM_BINS": "BufferManagerComponentImplCfg.hpp",
     "TELEM_ID_FILTER_SIZE": "EventManagerCfg.hpp",
     "FILEDOWNLINK_INTERNAL_BUFFER_SIZE": "FileDownlinkCfg.hpp",
+    "STATIC_MEMORY_ALLOCATION_SIZE": "StaticMemoryConfig.hpp",
+    "STORE_RECORDS": "StaticPrmDbConfig.hpp",
 }
 
 _ENUM_BLOCK = re.compile(r"\benum\b[^{;]*\{([^}]*)\}", re.S)

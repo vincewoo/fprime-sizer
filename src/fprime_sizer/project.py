@@ -5,6 +5,7 @@ from __future__ import annotations
 import configparser
 import fnmatch
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable, Optional
@@ -25,6 +26,8 @@ class ProjectLayout:
     settings_file: Optional[Path] = None
     notes: list[str] = field(default_factory=list)
     toolchain: Optional[str] = None
+    override_dirs: list[Path] = field(default_factory=list)  # CONFIGURATION_OVERRIDES dirs, nearest deployment first
+    library_config_dirs: list[Path] = field(default_factory=list)  # library default config dirs
 
     @property
     def default_config_dir(self) -> Optional[Path]:
@@ -33,12 +36,11 @@ class ProjectLayout:
         return None
 
     def config_search_dirs(self) -> list[Path]:
-        """Config dirs in priority order (project override first)."""
-        dirs = []
-        if self.config_dir and self.config_dir.is_dir():
-            dirs.append(self.config_dir)
-        if self.default_config_dir:
-            dirs.append(self.default_config_dir)
+        """Config dirs in priority order: build overrides, project config, library defaults, F´ defaults."""
+        dirs: list[Path] = []
+        for d in [*self.override_dirs, self.config_dir, *self.library_config_dirs, self.default_config_dir]:
+            if d and d.is_dir() and d not in dirs:
+                dirs.append(d)
         return dirs
 
 
@@ -111,11 +113,65 @@ def discover(
         if len(inner) == 1:
             dep = inner[0]
             notes.append(f"Using deployment {dep} (the only one under the given directory)")
+        elif len(inner) > 1:
+            names = ", ".join(str(d.relative_to(dep)) for d in sorted(inner))
+            raise ValueError(f"{dep} contains {len(inner)} deployments ({names}); pass the one to analyze as the deployment argument")
     if conf is None:
         conf = _find_config_dir(proj, [p for p in (root, *libs) if p])
         if conf:
             notes.append(f"Using project config dir {conf} (auto-detected; override with --config-dir)")
-    return ProjectLayout(dep, root, proj, conf, libs, settings, notes, toolchain)
+    overrides, lib_cfg = _find_config_dirs(dep, proj, root, libs)
+    return ProjectLayout(dep, root, proj, conf, libs, settings, notes, toolchain, overrides, lib_cfg)
+
+
+def _find_config_dirs(dep: Path, proj: Path, root: Optional[Path], libs: list[Path]) -> tuple[list[Path], list[Path]]:
+    """Dirs registered with ``register_fprime_config``: (CONFIGURATION_OVERRIDES dirs, library default dirs).
+
+    Dirs inside another deployment are ignored: they configure that deployment, not this one.
+    """
+    bases = [proj] + [r for r in (root, *libs) if r and proj not in r.parents and r != proj]
+    skip_roots = [root] if root else []
+    deployments: dict[Path, bool] = {}
+
+    def is_dep(p: Path) -> bool:
+        if p not in deployments:
+            deployments[p] = _is_deployment_dir(p)
+        return deployments[p]
+
+    def foreign(d: Path) -> bool:
+        for a in [d, *d.parents]:
+            if a == proj or a in proj.parents:
+                break
+            if a != dep and a not in dep.parents and dep not in a.parents and is_dep(a):
+                return True
+        return False
+
+    overrides: list[Path] = []
+    defaults: list[Path] = []
+    for base in bases:
+        for dirpath, dirnames, filenames in os.walk(base):
+            d = Path(dirpath).resolve()
+            dirnames[:] = [n for n in dirnames if n not in SKIP_DIR_NAMES and not n.startswith(("build-", "."))]
+            if "CMakeLists.txt" not in filenames or any(r in d.parents for r in skip_roots):
+                continue
+            try:
+                text = (d / "CMakeLists.txt").read_text(errors="ignore")
+            except OSError:
+                continue
+            if "register_fprime_config" not in text or foreign(d):
+                continue
+            if "CONFIGURATION_OVERRIDES" in text:
+                if d not in overrides:
+                    overrides.append(d)
+            elif d not in defaults:
+                defaults.append(d)
+
+    def closeness(d: Path) -> int:
+        return len(os.path.commonpath([str(d), str(dep)]).split(os.sep))
+
+    overrides.sort(key=closeness, reverse=True)
+    defaults.sort(key=closeness, reverse=True)
+    return overrides, defaults
 
 
 def _find_deployment_dirs(base: Path, avoid: list[Path]) -> list[Path]:
@@ -151,18 +207,28 @@ def _platform_key(path: Path) -> Optional[tuple[str, ...]]:
     return None
 
 
+_DEPLOYMENT_DEF = re.compile(r"^\s*(?:deployment\s+topology\b|system\s+\w+\s*:)", re.M)
+
+
 def _is_deployment_dir(path: Path) -> bool:
-    """Heuristic: a deployment has a Top/ dir holding a topology definition."""
+    """A deployment has a Top/ dir holding a topology, or .fpp files declaring a deployment topology/system."""
     top = path / "Top"
-    if not top.is_dir():
-        return False
-    for f in top.glob("*.fpp"):
-        try:
-            if "topology" in f.read_text(errors="ignore"):
+    try:
+        if top.is_dir():
+            for f in top.glob("*.fpp"):
+                if "topology" in f.read_text(errors="ignore"):
+                    return True
+        for f in path.glob("*.fpp"):
+            if _DEPLOYMENT_DEF.search(f.read_text(errors="ignore")):
                 return True
-        except OSError:
-            pass
+    except OSError:
+        pass
     return False
+
+
+def _is_template_name(name: str) -> bool:
+    """Cookiecutter/Jinja templates (``{{cookiecutter.name}}``) are scaffolding, not FPP."""
+    return "{{" in name or "{%" in name
 
 
 def _walk_fpp(root: Path, skip: set[Path], deployment: Path, excludes: list[str]) -> list[Path]:
@@ -172,7 +238,7 @@ def _walk_fpp(root: Path, skip: set[Path], deployment: Path, excludes: list[str]
         keep = []
         for name in dirnames:
             sub = (d / name).resolve()
-            if name in SKIP_DIR_NAMES or name.startswith("build-") or name.startswith("."):
+            if name in SKIP_DIR_NAMES or name.startswith("build-") or name.startswith(".") or _is_template_name(name):
                 continue
             if sub in skip:
                 continue
@@ -183,12 +249,69 @@ def _walk_fpp(root: Path, skip: set[Path], deployment: Path, excludes: list[str]
             keep.append(name)
         dirnames[:] = keep
         for f in filenames:
-            if f.endswith(".fpp"):
+            if f.endswith(".fpp") and not _is_template_name(f):
                 p = (d / f).resolve()
                 if any(fnmatch.fnmatch(str(p), pat) for pat in excludes):
                     continue
                 out.append(p)
     return out
+
+
+_INCLUDE = re.compile(r'^\s*include\s+"([^"]+)"', re.M)
+_OVERRIDES_BLOCK = re.compile(r"CONFIGURATION_OVERRIDES\b(.*?)(?=\b(?:AUTOCODER_INPUTS|HEADERS|SOURCES|DEPENDS|INTERFACE|REQUIRES)\b|\))", re.S)
+_FPP_NAME = re.compile(r'"[^"]*?([\w.\-]+\.fpp)"')
+
+
+def _included_fpp(files: list[Path]) -> set[Path]:
+    """.fpp files pulled in by an ``include "x.fpp"`` directive; they are fragments, not standalone inputs."""
+    inc: set[Path] = set()
+    for f in files:
+        try:
+            text = f.read_text(errors="ignore")
+        except OSError:
+            continue
+        for rel in _INCLUDE.findall(text):
+            if rel.endswith(".fpp"):
+                inc.add((f.parent / rel).resolve())
+    return inc
+
+
+def _declared_overrides(files: list[Path]) -> dict[Path, set[str]]:
+    """Directory -> .fpp names listed under CONFIGURATION_OVERRIDES in its CMakeLists.txt."""
+    out: dict[Path, set[str]] = {}
+    for d in {f.parent for f in files}:
+        cm = d / "CMakeLists.txt"
+        try:
+            text = cm.read_text(errors="ignore")
+        except OSError:
+            continue
+        names = {n for block in _OVERRIDES_BLOCK.findall(text) for n in _FPP_NAME.findall(block)}
+        if names:
+            out[d] = names
+    return out
+
+
+def _apply_declared_overrides(files: list[Path], upstream: list[Path], deployment: Path) -> list[Path]:
+    """A file listed under CONFIGURATION_OVERRIDES replaces same-named files elsewhere (F´ build semantics).
+
+    Several override sets may name the same file (library and project): project beats library, then the one
+    closest to the deployment wins.
+    """
+    declared = _declared_overrides(files)
+    present = {f for f in files}
+    winners: dict[str, Path] = {}
+
+    def rank(p: Path) -> tuple[int, int]:
+        in_lib = any(u in p.parents for u in upstream)
+        shared = len(os.path.commonpath([str(p.parent), str(deployment)]).split(os.sep))
+        return (0 if in_lib else 1, shared)
+
+    for d, names in declared.items():
+        for n in names:
+            f = d / n
+            if f in present and (n not in winners or rank(f) > rank(winners[n])):
+                winners[n] = f
+    return [f for f in files if f.name not in winners or winners[f.name] == f]
 
 
 def collect_fpp_files(layout: ProjectLayout, excludes: Iterable[str] = (), extra: Iterable[str | Path] = ()) -> list[Path]:
@@ -225,6 +348,11 @@ def collect_fpp_files(layout: ProjectLayout, excludes: Iterable[str] = (), extra
         if key is not None:
             chosen[key] = f
     files = [f for f in files if (k := _platform_key(f)) is None or chosen[k] == f]
+
+    upstream_roots = [r.resolve() for r in ([layout.fprime_root] if layout.fprime_root else []) + list(layout.library_dirs)]
+    files = _apply_declared_overrides(files, upstream_roots, dep.resolve())
+    included = _included_fpp(files)
+    files = [f for f in files if f not in included]
 
     # Config: project config dir overrides same-named files from default/config and from
     # framework/library trees (e.g. Svc/Subtopologies/CdhCore/CdhCoreConfig/CdhCoreConfig.fpp).

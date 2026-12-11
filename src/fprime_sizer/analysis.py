@@ -101,6 +101,7 @@ class _Analyzer:
         self.comqueues()
         self.tables()
         self.rate_groups()
+        self.static_components()
         self.misc_memory()
         order = {"error": 0, "warning": 1, "info": 2}
         self.r.findings.sort(key=lambda f: (order.get(f.severity, 3), f.category, f.target, f.rule))
@@ -550,6 +551,126 @@ class _Analyzer:
             if need > cap:
                 self.find("T005", "error", "table", key, f"{key} smaller than a {what}",
                           f"{biggest.name} has {what} of {need} B but {key} is {cap} B.", current=cap, suggested=need, unit="B")
+
+    # ------------------------------------------------------------------ static (baremetal) components
+    def static_components(self) -> None:
+        self.static_memory()
+        self.static_tlm_packets()
+        self.static_param_store()
+
+    def static_memory(self) -> None:
+        """Svc.StaticMemory: one fixed block per allocate port index; allocating twice or too much asserts."""
+        block = self.const("STATIC_MEMORY_ALLOCATION_SIZE")
+        for inst in self.dep.by_component("Svc.StaticMemory"):
+            n = self.const("StaticMemoryAllocations")
+            used: dict[int, list[str]] = {}
+            for c in self.dep.connections_into(inst.name, "bufferAllocate"):
+                used.setdefault(c.dst_index or 0, []).append(c.src)
+            if n is not None:
+                for idx in sorted(used):
+                    if idx >= n:
+                        self.find("M001", "error", "memory", inst.name, "StaticMemory port index out of range",
+                                  f"{', '.join(used[idx])} allocate from {inst.short}.bufferAllocate[{idx}] but StaticMemoryAllocations is {n}.",
+                                  current=n, suggested=idx + 1)
+            for idx, clients in sorted(used.items()):
+                if len(clients) > 1:
+                    self.find("M002", "error", "memory", inst.name, "StaticMemory block shared by several clients",
+                              f"{', '.join(clients)} all allocate from {inst.short}.bufferAllocate[{idx}]. Each index holds a single block and "
+                              f"a second allocation before the first is returned asserts.")
+            reqs = {client: self.allocation_request(client) for clients in used.values() for client in clients}
+            for client, (size, why) in reqs.items():
+                if block is not None and size is not None and size > block:
+                    self.find("M003", "error", "memory", inst.name, "Request larger than the StaticMemory block",
+                              f"{client} requests {size} B ({why}) but STATIC_MEMORY_ALLOCATION_SIZE is {block} B; the allocation asserts.",
+                              current=block, suggested=round_bytes(size, 8), unit="B")
+                elif size is None:
+                    self.find("M004", "info", "memory", inst.name, "StaticMemory request size unknown",
+                              f"{client} allocates from {inst.short} but its request size is not modelled ({why}); "
+                              f"the block is {block if block is not None else '?'} B.")
+            total = (block or 0) * (n if n is not None else len(used))
+            largest = max((s for s, _ in reqs.values() if s), default=None)
+            sugg = round_bytes(largest, 8) if largest else None
+            status = "ok"
+            if block is not None and sugg and block > 4 * sugg and (block - sugg) * max(len(used), 1) >= WASTE_THRESHOLD:
+                status = "high"
+                self.find("M005", "info", "memory", inst.name, "StaticMemory blocks larger than any request",
+                          f"Largest request is {largest} B but each of the {n} blocks is {block} B. {sugg} B blocks would save "
+                          f"~{_kb((block - sugg) * (n or len(used)))}.", current=block, suggested=sugg, unit="B")
+            unused = (n or 0) - len(used)
+            if n is not None and unused > 0:
+                self.find("M006", "info", "memory", inst.name, "Unused StaticMemory blocks",
+                          f"StaticMemoryAllocations is {n} but only {len(used)} index(es) are connected; {unused} block(s) "
+                          f"({_kb(unused * (block or 0))}) are never used.", current=n, suggested=len(used), unit="blocks")
+            self.item(category="static-memory", target=inst.name, label=f"{inst.name} blocks", current=n, needed=len(used) or None,
+                      suggested=len(used) or None, unit="blocks",
+                      basis=f"{len(used)} connected index(es), block {block} B; largest request {largest if largest else 'unknown'} B",
+                      status=status, memory_current=total, memory_suggested=(sugg * len(used)) if sugg else None, group=inst.group,
+                      extra={"block": block, "clients": {c: {"size": s, "basis": w} for c, (s, w) in reqs.items()}})
+            self.mem(inst.group, "static memory", inst.name, total, (sugg * len(used)) if sugg else None)
+
+    def static_tlm_packets(self) -> None:
+        """Packetized telemetry must fit one Fw::ComBuffer (FW_COM_BUFFER_MAX_SIZE); the packetizers assert on overflow."""
+        cap = self.const("FW_COM_BUFFER_MAX_SIZE")
+        packetizers = self.dep.by_component("Svc.TlmPacketizer", "Samd21.StaticTlmPacketizer")
+        if cap is None or not self.dep.tlm_packets or not packetizers:
+            return
+        for pkt in self.dep.tlm_packets:
+            target = f"{pkt['set']}.{pkt['name']}"
+            self.item(category="tlm-packet", target=target, label=f"telemetry packet {pkt['name']}", current=cap, needed=pkt["size"],
+                      suggested=None, unit="B", basis=f"{pkt['channels']} channels, header + values = {pkt['size']} B of {cap} B",
+                      status="low" if pkt["size"] > cap else "ok", group=packetizers[0].group)
+            if pkt["size"] > cap:
+                self.find("M007", "error", "memory", target, "Telemetry packet larger than a ComBuffer",
+                          f"Packet {pkt['name']} serializes to {pkt['size']} B ({pkt['channels']} channels) but FW_COM_BUFFER_MAX_SIZE is {cap} B; "
+                          f"the packetizer asserts when it sends it.", current=cap, suggested=round_bytes(pkt["size"], 8), unit="B")
+            elif pkt["size"] > 0.9 * cap:
+                self.find("M008", "warning", "memory", target, "Telemetry packet nearly fills a ComBuffer",
+                          f"Packet {pkt['name']} is {pkt['size']} B of {cap} B ({100 * pkt['size'] / cap:.0f}%); adding a channel will overflow it.",
+                          current=pkt["size"], unit="B")
+        n_ports = self.const("Samd21.StaticTlmPacketizerConfig.NUM_TLM_PACKETS")
+        static = [i for i in packetizers if i.component == "Samd21.StaticTlmPacketizer"]
+        if n_ports is not None and static:
+            biggest = max(self.dep.tlm_packet_sets.values(), default=0)
+            if biggest > n_ports:
+                self.find("M009", "error", "memory", static[0].name, "More telemetry packets than pktSendIn ports",
+                          f"The packet set has {biggest} packets but NUM_TLM_PACKETS is {n_ports}.", current=n_ports, suggested=biggest)
+
+    def static_param_store(self) -> None:
+        """Samd21.StaticPrmDb: parameters are split into fixed-size records stored in a fixed number of slots."""
+        v = self.const("Samd21.StaticPrmDbConfig.RECORD_VALUE_SIZE")
+        slots = self.const("STORE_RECORDS")
+        dbs = self.dep.by_component("Samd21.StaticPrmDb")
+        sizes = sorted((s for i in self.dep.instances.values() for s in i.param_sizes if s), reverse=True)
+        if not dbs or v is None or slots is None or not sizes:
+            return
+
+        def records_for(vv: int) -> int:
+            return sum(-(-(s if s <= vv else s + 2) // vv) for s in sizes)
+
+        records, record_bytes, biggest = records_for(v), v + 4, sizes[0]
+        max_records = 32
+        sugg = nice(records * self.opts.margin)
+        status = "low" if records > slots else ("high" if slots >= 4 * max(sugg, 1) and (slots - sugg) * record_bytes >= WASTE_THRESHOLD else "ok")
+        self.item(category="table", target="STORE_RECORDS", label="STORE_RECORDS", current=slots, needed=records, suggested=sugg,
+                  unit="records", basis=f"{len(sizes)} parameters in {records} records of {record_bytes} B (value size {v})",
+                  status=status, memory_current=slots * record_bytes, memory_suggested=sugg * record_bytes, group=dbs[0].group)
+        if records > slots:
+            self.find("M010", "error", "memory", "STORE_RECORDS", "Parameters do not fit the StaticPrmDb store",
+                      f"{len(sizes)} parameters need {records} records of {record_bytes} B but STORE_RECORDS is {slots}; the build fails.",
+                      current=slots, suggested=sugg, unit="records")
+        elif records > 0.9 * slots:
+            self.find("M011", "warning", "memory", "STORE_RECORDS", "StaticPrmDb store nearly full",
+                      f"{records} of {slots} record slots are used ({100 * records / slots:.0f}%).", current=slots, suggested=sugg, unit="records")
+        if biggest > max_records * v - 2:
+            self.find("M012", "error", "memory", "RECORD_VALUE_SIZE", "Parameter too large for StaticPrmDb",
+                      f"The largest parameter is {biggest} B but at most {max_records} records fit one parameter ({max_records * v - 2} B at value size {v}).",
+                      current=v, suggested=-(-(biggest + 2) // max_records), unit="B")
+        best = min(range(1, 129), key=lambda vv: records_for(vv) * (vv + 4))
+        best_bytes, cur_bytes = records_for(best) * (best + 4), records * record_bytes
+        if best != v and cur_bytes - best_bytes >= 256 and best_bytes <= 0.8 * cur_bytes:
+            self.find("M013", "info", "memory", "RECORD_VALUE_SIZE", "A different record value size stores the parameters in less space",
+                      f"With value size {best} the parameters need {best_bytes} B of store instead of {cur_bytes} B. "
+                      f"Changing it re-keys every stored record, so save again after changing it.", current=v, suggested=best)
 
     # ------------------------------------------------------------------ rate groups
     def _infer_base_rate(self) -> Optional[float]:

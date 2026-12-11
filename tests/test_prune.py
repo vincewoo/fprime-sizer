@@ -44,3 +44,64 @@ def test_unparseable_files_are_kept(tmp_path):
     bad.write_text("module B { constant = }\n")
     res = prune.prune([good, bad], roots=[good])
     assert bad in res.kept
+
+
+def test_template_files_are_never_collected():
+    files = collect_fpp_files(discover(DEP))
+    assert not any("{{" in str(f) for f in files)
+    assert load(discover(DEP)).instances
+
+
+def _write(root, rel, text):
+    p = root / rel
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(text)
+
+
+def test_deployment_declared_in_a_single_fpp_is_detected(tmp_path):
+    _write(tmp_path, "Deployments/A/A.fpp", "module A {\n  deployment topology A {\n  }\n  system A: A\n}\n")
+    _write(tmp_path, "Components/C/C.fpp", "module C { passive component X { } }\n")
+    from fprime_sizer.project import _is_deployment_dir
+
+    assert _is_deployment_dir(tmp_path / "Deployments" / "A")
+    assert not _is_deployment_dir(tmp_path / "Components" / "C")
+
+
+def test_ambiguous_repo_root_asks_for_a_deployment(tmp_path):
+    _write(tmp_path, "settings.ini", "[fprime]\nproject_root: .\n")
+    _write(tmp_path, "Deployments/A/A.fpp", "module A {\n  deployment topology A {\n  }\n}\n")
+    _write(tmp_path, "Deployments/B/B.fpp", "module B {\n  deployment topology B {\n  }\n}\n")
+    with pytest.raises(ValueError, match="2 deployments.*Deployments/A.*Deployments/B"):
+        discover(tmp_path)
+    assert discover(tmp_path / "Deployments" / "A").deployment_dir == tmp_path / "Deployments" / "A"
+
+
+def test_single_deployment_under_root_is_selected(tmp_path):
+    _write(tmp_path, "settings.ini", "[fprime]\nproject_root: .\n")
+    _write(tmp_path, "Deployments/A/A.fpp", "module A {\n  deployment topology A {\n  }\n}\n")
+    assert discover(tmp_path).deployment_dir == tmp_path / "Deployments" / "A"
+
+
+def test_included_fpp_fragments_are_not_standalone_inputs(tmp_path):
+    _write(tmp_path, "settings.ini", "[fprime]\nproject_root: .\n")
+    _write(tmp_path, "D/D/topology.fpp",
+           'module A {\n  deployment topology A {\n  }\n  include "./link.fpp"\n}\n')
+    _write(tmp_path, "D/D/link.fpp", "instance x: M.C base id 0x10\n")
+    files = collect_fpp_files(discover(tmp_path / "D" / "D"))
+    assert [f.name for f in files] == ["topology.fpp"]
+
+
+def test_cmake_declared_overrides_replace_library_files(tmp_path):
+    _write(tmp_path, "settings.ini", "[fprime]\nproject_root: .\nlibrary_locations: ./lib/samd\n")
+    _write(tmp_path, "lib/samd/default/cfg/Pkt.fpp", "module L { constant n = 1 }\n")
+    _write(tmp_path, "lib/samd/default/cfg/Other.fpp", "module L { constant m = 1 }\n")
+    _write(tmp_path, "lib/samd/default/cfg/CMakeLists.txt",
+           'register_fprime_config(\n  lib-cfg\n  AUTOCODER_INPUTS\n    "${CMAKE_CURRENT_LIST_DIR}/Pkt.fpp"\n  INTERFACE\n)\n')
+    _write(tmp_path, "D/proj-cfg/Pkt.fpp", "module L { constant n = 2 }\n")
+    _write(tmp_path, "D/proj-cfg/CMakeLists.txt",
+           'register_fprime_config(\n  proj-cfg\n  CONFIGURATION_OVERRIDES\n    "${CMAKE_CURRENT_LIST_DIR}/Pkt.fpp"\n  INTERFACE\n)\n')
+    _write(tmp_path, "D/D/topology.fpp", "module A {\n  deployment topology A {\n  }\n}\n")
+    files = collect_fpp_files(discover(tmp_path / "D" / "D"))
+    rel = sorted(f.relative_to(tmp_path).as_posix() for f in files)
+    assert "D/proj-cfg/Pkt.fpp" in rel and "lib/samd/default/cfg/Pkt.fpp" not in rel
+    assert "lib/samd/default/cfg/Other.fpp" in rel

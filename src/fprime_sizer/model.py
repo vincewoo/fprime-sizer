@@ -42,6 +42,7 @@ class Instance:
     n_events: int = 0
     n_params: int = 0
     n_containers: int = 0  # data product containers the component can produce
+    param_sizes: list[int] = field(default_factory=list)  # serialized size of each non-external parameter
     tlm_bytes: int = 0  # serialized bytes of all channels (id + time + value)
     max_event_args: int = 0
     max_channel_size: int = 0
@@ -140,6 +141,7 @@ class Deployment:
     base_rate_inferred: bool = False
     toolchain: Optional[str] = None
     tlm_packet_sets: dict[str, int] = field(default_factory=dict)  # set name -> #packets
+    tlm_packets: list[dict[str, Any]] = field(default_factory=list)  # {set, name, size, channels, unknown}
     notes: list[str] = field(default_factory=list)  # ingestion caveats
     fpp_files: int = 0
 

@@ -48,6 +48,13 @@ def _safe_eval(node: ast.AST) -> int:
     raise ValueError("unsupported expression")
 
 
+def _int_literal(text: str) -> int:
+    """C++ integer literal: a leading 0 (without x/b) means octal, which Python's int(x, 0) rejects."""
+    if len(text) > 1 and text[0] == "0" and text[1] not in "xXbB":
+        return int(text, 8)
+    return int(text, 0)
+
+
 def evaluate(expr: str, resolve: Resolver) -> Optional[int]:
     """Evaluate a C++ integer expression; return None if anything is unresolved."""
     if expr is None:
@@ -58,7 +65,7 @@ def evaluate(expr: str, resolve: Resolver) -> Optional[int]:
     text = _CAST.sub("", text)
     text = _CSTYLE_CAST.sub("", text)
     # Integer literals: strip suffixes, normalise hex
-    text = _INT.sub(lambda m: str(int(m.group(1), 0)), text)
+    text = _INT.sub(lambda m: str(_int_literal(m.group(1))), text)
 
     unresolved: list[str] = []
 
@@ -106,6 +113,7 @@ def find_calls(code: str, receiver: str, method: str) -> list[list[str]]:
     ``receiver`` may be qualified (``ComCcsds::frameAccumulator``); the
     unqualified form also matches.
     """
+    code = strip_comments(code)
     names = {receiver, receiver.split("::")[-1], receiver.split(".")[-1]}
     out = []
     for name in names:
@@ -183,9 +191,26 @@ def extract_bin_initializers(code: str) -> dict[str, dict[str, dict[str, str]]]:
     return out
 
 
+_ENUM_BODY = re.compile(r"\benum\s+(?:class\s+|struct\s+)?(?:\w+\s*)?(?::\s*[\w:\s]+?)?\{([^{}]*)\}")
+
+
 def extract_cpp_consts(code: str) -> dict[str, str]:
-    """``static const U32 NAME = expr;`` -> {NAME: expr}."""
-    return {n: e.strip() for n, e in _CPP_CONST.findall(strip_comments(code))}
+    """``static const U32 NAME = expr;`` and enumerators of ``enum { NAME = expr, ... };`` -> {NAME: expr}."""
+    code = strip_comments(code)
+    out = {n: e.strip() for n, e in _CPP_CONST.findall(code)}
+    for body in _ENUM_BODY.findall(code):
+        nxt = 0
+        for item in split_args(body):
+            name, _, expr = item.partition("=")
+            name, expr = name.strip(), expr.strip()
+            if not re.fullmatch(r"[A-Za-z_]\w*", name):
+                continue
+            if not expr:
+                expr = str(nxt)
+            out[name] = expr
+            v = evaluate(expr, lambda n: None)
+            nxt = v + 1 if v is not None else nxt + 1
+    return out
 
 
 def expand_entry_code(code: str, resolve: Resolver) -> str:

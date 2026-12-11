@@ -14,6 +14,8 @@ def test_evaluate_arithmetic_and_symbols():
     assert cppexpr.evaluate("(U32) 100UL", res) == 100
     assert cppexpr.evaluate("Unknown::thing + 1", res) is None
     assert cppexpr.evaluate("", res) is None
+    assert cppexpr.evaluate("010 + 001", res) == 9  # C++ octal literals
+    assert cppexpr.evaluate("0", res) == 0
 
 
 def test_extract_bins_and_entries():
@@ -63,3 +65,31 @@ def test_expand_entry_code_loop_and_alias():
     assert entries["0"] == {"depth": "Cfg::unused", "priority": "1"}
     assert entries["1"]["depth"] == "Cfg::unused"
     assert entries["Svc::ComQueue::COM_PORT_COUNT + 0"] == {"depth": "5", "priority": "0"}
+
+
+def test_enum_constants():
+    code = """
+    enum {
+      STORE_SIZE = 64,   // bytes
+      QUEUE_SIZE = 6,
+      MGR_ID = 201
+    };
+    enum class Mode : U8 { A, B = 5, C };
+    """
+    c = cppexpr.extract_cpp_consts(code)
+    assert (c["STORE_SIZE"], c["QUEUE_SIZE"], c["MGR_ID"]) == ("64", "6", "201")
+    assert (c["A"], c["B"], c["C"]) == ("0", "5", "6")
+
+
+def test_config_headers_read_bool_flags(tmp_path):
+    from fprime_sizer import config_headers
+
+    (tmp_path / "PassiveRateGroupCfg.hpp").write_text(
+        "namespace Svc {\nnamespace PassiveRateGroupCfg {\nconstexpr bool PortCycleTime = false;\nconstexpr bool Other = true;\n}\n}\n")
+    values, _ = config_headers.read_config([tmp_path], lambda n: None)
+    assert values["PortCycleTime"] == 0 and values["Other"] == 1
+
+
+def test_find_calls_ignores_comments_inside_arguments():
+    code = "Ns::acc.configure(det, 1, alloc, /* frame buffer size */ 128 // bytes\n);"
+    assert cppexpr.find_calls(code, "Ns::acc", "configure") == [["det", "1", "alloc", "128"]]

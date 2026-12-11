@@ -71,7 +71,7 @@ def render(result: Result, console: Optional[Console] = None, verbose: bool = Fa
 
 
 def _items(con: Console, result: Result) -> None:
-    titles = {"queue": "Component queues", "buffer-pool": "Buffer pools", "comqueue": "ComQueue entries", "table": "Config tables"}
+    titles = {"queue": "Component queues", "buffer-pool": "Buffer pools", "comqueue": "ComQueue entries", "static-memory": "Static memory", "tlm-packet": "Telemetry packets", "table": "Config tables"}
     for cat, title in titles.items():
         rows = [i for i in result.items if i.category == cat]
         if not rows:

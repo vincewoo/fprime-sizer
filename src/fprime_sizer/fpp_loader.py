@@ -24,7 +24,14 @@ FPP_CONSTANTS = [
     "FW_INTERNAL_INTERFACE_STRING_MAX_SIZE", "FW_QUEUE_SIMPLE_QUEUE_ENTRIES", "ComQueueComPorts", "ComQueueBufferPorts",
     "CmdDispatcherSequencePorts", "CmdDispatcherComponentCommandPorts", "HealthPingPorts", "Svc.Ccsds.TmDataFieldSize",
     "ComCfg.AosMaxFrameFixedSize", "ComCfg.TmFrameFixedSize", "ComCfg.TcMaxFrameFixedSize",
+    "StaticMemoryAllocations", "Samd21.StaticPrmDbConfig.RECORD_VALUE_SIZE",
 ]
+
+# Telemetry channels a component only writes when a C++ config flag is true: (component, channel) -> flag.
+CONFIG_GATED_CHANNELS = {
+    ("Svc.PassiveRateGroup", "PortCycleTime"): "PortCycleTime",
+    ("Svc.PassiveRateGroup", "PortCycleTimeHWM"): "PortCycleTime",
+}
 
 # Serialized sizes of FPP abstract types (C++ classes), as F´ serializes them.
 # Values that depend on FPP constants are given as (constant, extra bytes).
@@ -157,6 +164,14 @@ class _Loader:
             base = self.lookup_int(spec[0])
             return None if base is None else base + spec[1]
         return None
+
+    def channel_value_size(self, ct: Any) -> int:
+        """Serialized size of a telemetry channel value (strings are truncated to FW_TLM_STRING_MAX_SIZE)."""
+        s = self.type_size(ct) or 0
+        if type(ct).__name__ == "String":
+            cap = self.lookup_int("FW_TLM_STRING_MAX_SIZE") or s
+            s = min(getattr(ct, "value", None) or cap, cap) + 2
+        return s
 
     def params_size(self, params: Iterable[Any], string_cap: Optional[int] = None) -> Optional[int]:
         """Serialized size of a parameter list.
@@ -376,6 +391,19 @@ def load(layout: ProjectLayout, topology: Optional[str] = None, excludes: Iterab
         for d in ld.a.dictionary_map.values():
             for name, ps in d.tlm_packet_set_map.items():
                 dep.tlm_packet_sets[name] = len(ps.packet_map)
+                header = ld.alias_size("FwPacketDescriptorType", 2) + ld.alias_size("FwTlmPacketizeIdType", 2) + TIME_SIZE
+                for key, pkt in ps.packet_map.items():
+                    size, unknown = header, 0
+                    members = list(pkt.member_id_list)
+                    for cid in members:
+                        ent = d.tlm_channel_entry_map.get(cid)
+                        ch = getattr(ent, "tlm_channel", None)
+                        if ch is None:
+                            unknown += 1
+                            continue
+                        size += ld.channel_value_size(getattr(ch, "channel_type", None))
+                    dep.tlm_packets.append({"set": name, "name": str(getattr(pkt, "name", key)), "size": size,
+                                            "channels": len(members), "unknown": unknown})
     except Exception:
         pass
 
@@ -490,12 +518,11 @@ def _fill_component(ld: _Loader, inst: Instance, comp, enum_size: int, index_siz
     # Telemetry
     max_ch = 0
     for ch in comp.tlm_channel_map.values():
+        gate = CONFIG_GATED_CHANNELS.get((inst.component, getattr(ch, "name", None) or getattr(getattr(ch, "node", None), "name", "")))
+        if gate is not None and ld.lookup_int(gate) == 0:
+            continue
         inst.n_channels += 1
-        ct = getattr(ch, "channel_type", None)
-        s = ld.type_size(ct) or 0
-        if type(ct).__name__ == "String":
-            cap = ld.lookup_int("FW_TLM_STRING_MAX_SIZE") or s
-            s = min(getattr(ct, "value", None) or cap, cap) + 2
+        s = ld.channel_value_size(getattr(ch, "channel_type", None))
         max_ch = max(max_ch, s)
         inst.tlm_bytes += chan_id_size + TIME_SIZE + s
     inst.max_channel_size = max_ch
@@ -513,7 +540,10 @@ def _fill_component(ld: _Loader, inst: Instance, comp, enum_size: int, index_siz
     for p in comp.param_map.values():
         inst.n_params += 1
         t = getattr(p, "param_type", None) or getattr(p, "type", None)
-        max_p = max(max_p, ld.type_size(t) or 0)
+        psize = ld.type_size(t) or 0
+        max_p = max(max_p, psize)
+        if not getattr(p, "is_external", False):
+            inst.param_sizes.append(psize)
     inst.max_param_size = max_p
     if inst.kind in ("active", "queued"):
         known = [s for s in sizes if s is not None]
@@ -536,7 +566,7 @@ def _buffer_pool(ld: _Loader, dep: Deployment, inst: Instance, cpp_text: str) ->
                 raw = cppexpr.extract_bins(sub) or cppexpr.extract_bin_initializers(cpp_text).get(var, {})
                 if raw:
                     break
-    cpp_consts = cppexpr.extract_cpp_consts(cpp_text)
+    cpp_consts = cppexpr.extract_cpp_consts(cpp_text + "\n" + code)
     base_res = ld.resolver(scopes)
 
     def res(name: str) -> Optional[int]:
