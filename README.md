@@ -116,6 +116,7 @@ Unknown values (unresolvable C++ expressions, allocators the tool doesn't know) 
 | Q002 | info | Queue far larger than needed (≥ 4× suggested and ≥ 4 KiB wasted) |
 | Q003 | info | Active/queued instance with no connected async inputs |
 | Q004 | error | ComQueue's own message queue dropped messages (telemetry) |
+| Q005 | warning | An `assert` queue that more buffers can reach than it holds: if the consumer falls behind, the queue overflows before the buffer pool runs out |
 | B000 | info | Pool configuration notes (unresolved phase code etc.) |
 | B001 | error | No bin large enough for a client's request |
 | B002 | warning | Bins not sorted by size (smaller requests take large buffers) |

@@ -76,3 +76,48 @@ def test_catalog_receives_one_dp_written_per_container():
     assert _bursts(r, "cat")["addToCat"] == 11
     assert "cat" in _q001(r)
     assert "cat" not in _q001(analyze(_chain(11, via_accumulator=True, cat_queue=20)))
+
+
+def _pool_fed(pool_count, queue, full="assert", forwards=None, two_pools=False):
+    from fprime_sizer.model import BufferBin, BufferPool
+
+    d = Deployment(name="T", topology="T", deployment_dir="", fprime_root=None)
+    d.instances["cam"] = Instance("cam", "App.Cam", "active", "App", queue_size=5)
+    d.instances["consumer"] = Instance("consumer", "App.Consumer", "active", "App", queue_size=queue,
+                                       async_ports=[AsyncPort("imageIn", "general", "Fw.BufferSend", 1, full)])
+    d.instances["pool"] = Instance("pool", "Svc.BufferManager", "passive", "App")
+    d.pools.append(BufferPool("pool", [BufferBin(1024, pool_count)], ["cam"], ["consumer"]))
+
+    def conn(src, sp, si, dst, dp, ptype, kind, qf):
+        return Connection(src, sp, si, dst, dp, None, ptype, kind, qf, "", False, True)
+
+    d.connections = [conn("cam", "getBuffer", 0, "pool", "bufferGetCallee", "Fw.BufferGet", "guarded", None),
+                     conn("cam", "send", 0, "consumer", "imageIn", "Fw.BufferSend", "async", full)]
+    if two_pools:
+        d.instances["other"] = Instance("other", "Svc.BufferManager", "passive", "App")
+        d.instances["sink"] = Instance("sink", "App.Sink", "active", "App", queue_size=2,
+                                       async_ports=[AsyncPort("in", "general", "Fw.BufferSend", 1, "assert")])
+        d.pools.append(BufferPool("other", [BufferBin(1024, 100)], ["cam"], ["sink"]))
+        d.connections += [conn("cam", "getBuffer", 1, "other", "bufferGetCallee", "Fw.BufferGet", "guarded", None),
+                          conn("cam", "send", 1, "sink", "in", "Fw.BufferSend", "async", "assert")]
+    return d
+
+
+def _q005(d):
+    return {f.target: f for f in analyze(d).findings if f.rule == "Q005"}
+
+
+def test_queue_shallower_than_its_feeding_pool_warns():
+    got = _q005(_pool_fed(pool_count=20, queue=10))
+    assert got["consumer"].severity == "warning" and got["consumer"].suggested == 20
+
+
+def test_queue_as_deep_as_the_pool_or_dropping_is_fine():
+    assert not _q005(_pool_fed(pool_count=20, queue=20))
+    assert not _q005(_pool_fed(pool_count=20, queue=10, full="drop"))
+
+
+def test_allocator_with_several_pools_attributes_each_output_to_its_pool():
+    got = _q005(_pool_fed(pool_count=20, queue=25, two_pools=True))
+    assert set(got) == {"sink"}  # consumer gets 20 (fits 25); sink gets the other pool's 100
+    assert "other (100)" in got["sink"].message

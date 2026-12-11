@@ -48,6 +48,7 @@ can be silenced in the <a href="hints.html">hints file</a>.</p>
 <tr><td><code>Q002</code></td><td>info</td><td>Queue far larger than needed (≥ 4× suggested and ≥ 4 KiB wasted)</td></tr>
 <tr><td><code>Q003</code></td><td>info</td><td>Active/queued instance with no connected async inputs</td></tr>
 <tr><td><code>Q004</code></td><td>error</td><td>ComQueue's own message queue dropped messages (telemetry)</td></tr>
+<tr><td><code>Q005</code></td><td>warning</td><td>An <code>assert</code> queue that more buffers can reach than it holds: if the consumer falls behind, the queue overflows before the buffer pool runs out</td></tr>
 </table></div>
 
 <h2 id="buffer-pools">Buffer pools</h2>

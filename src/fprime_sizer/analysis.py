@@ -98,6 +98,7 @@ class _Analyzer:
         self.queues()
         self.stacks()
         self.buffer_pools()
+        self.pool_fed_queues()
         self.comqueues()
         self.tables()
         self.rate_groups()
@@ -299,17 +300,48 @@ class _Analyzer:
         reason = knowledge.UNKNOWN_ALLOCATION_REASON.get(inst.component, f"no allocation model for {inst.component}; add it to [alloc] in a hints file")
         return None, reason
 
-    def buffers_held(self, allocator: str, pool: str) -> tuple[int, list[str]]:
-        """Upper bound of buffers from one allocator in flight at once (queues along its path)."""
-        held, path = 1, [f"{allocator.split('.')[-1]} 1"]
+    def buffer_path(self, allocator: str, pool: str, strict: bool = False):
+        """Yield (connection, instance) for each component a buffer from ``pool`` can reach after ``allocator``.
+
+        The default walk over-approximates (for bounds on buffers in flight). ``strict`` keeps only paths the
+        buffer is known to take: an allocator drawing from several pools follows only the output ports whose
+        index matches the port it allocates this pool's buffers on (``getBuffer[i]`` / ``send[i]``); a
+        BufferAccumulator ends the path (it releases one buffer at a time); and a queued handler whose C++
+        does not show where the buffer goes ends it too.
+        """
+        pool_specific = strict
+        first = [c for c in self.dep.connections_from(allocator) if _forward(c) and c.dst != pool]
+        if pool_specific:
+            gets = [c for c in self.dep.connections_from(allocator) if c.port_type == "Fw.BufferGet"]
+            pools = {c.dst for c in gets}
+            if len(pools) > 1:
+                idx = {c.src_index for c in gets if c.dst == pool}
+                first = [c for c in first if c.src_index is not None and c.src_index in idx]
         visited = {allocator}
-        frontier = [(c, 0) for c in self.dep.connections_from(allocator) if _forward(c) and c.dst != pool]
+        frontier = [(c, 0) for c in first]
         while frontier:
             c, depth = frontier.pop(0)
             node = self.dep.instances.get(c.dst)
             if node is None or c.dst in visited or node.component == "Svc.BufferManager" or depth > 6:
                 continue
             visited.add(c.dst)
+            yield c, node
+            if node.component in BUFFER_CONSUMERS:
+                continue
+            # When the handler's C++ shows where the buffer goes, follow only those ports.
+            fw = node.settings.get("buffer_forwards", {}).get(c.dst_port)
+            if strict and (node.component == "Svc.BufferAccumulator" or (fw is None and c.dst_kind == "async")):
+                continue
+            for nc in self.dep.connections_from(c.dst):
+                if fw is not None and nc.src_port not in fw:
+                    continue
+                if _forward(nc) and nc.dst not in visited and nc.dst != pool:
+                    frontier.append((nc, depth + 1))
+
+    def buffers_held(self, allocator: str, pool: str) -> tuple[int, list[str]]:
+        """Upper bound of buffers from one allocator in flight at once (queues along its path)."""
+        held, path = 1, [f"{allocator.split('.')[-1]} 1"]
+        for c, node in self.buffer_path(allocator, pool):
             if c.dst_kind == "async" and node.queue_size:
                 held += node.queue_size
                 path.append(f"{node.short} queue {node.queue_size}")
@@ -326,16 +358,40 @@ class _Analyzer:
                             if e.port == "bufferQueueIn" and e.port_index == (c.dst_index or 0) and e.depth:
                                 held += e.depth
                                 path.append(f"{node.short} buffer queue {e.depth}")
-            if node.component in BUFFER_CONSUMERS:
-                continue
-            # When the handler's C++ shows where the buffer goes, follow only those ports.
-            fw = node.settings.get("buffer_forwards", {}).get(c.dst_port)
-            for nc in self.dep.connections_from(c.dst):
-                if fw is not None and nc.src_port not in fw:
-                    continue
-                if _forward(nc) and nc.dst not in visited and nc.dst != pool:
-                    frontier.append((nc, depth + 1))
         return held, path
+
+    def pool_fed_queues(self) -> None:
+        """Q005: an assert-on-full queue that a pool's buffers can reach in larger numbers than the queue holds.
+
+        A producer keeps allocating until its pool runs dry, which fails safely (the allocation returns an
+        empty buffer). If the pool holds more buffers than a downstream queue, the queue asserts first.
+        """
+        # One message queue serves all of an instance's async ports, so pools are summed per instance.
+        reaching: dict[str, dict[str, int]] = defaultdict(dict)
+        ports: dict[str, set[str]] = defaultdict(set)
+        for pool in self.dep.pools:
+            count = sum(b.count or 0 for b in pool.bins)
+            if not count or any(b.count is None for b in pool.bins):
+                continue
+            for a in pool.allocators:
+                for c, node in self.buffer_path(a, pool.instance, strict=True):
+                    if c.dst_kind == "async" and c.queue_full == "assert" and node.queue_size:
+                        reaching[node.name][pool.instance] = count
+                        ports[node.name].add(c.dst_port)
+        for name, pools in sorted(reaching.items()):
+            node = self.dep.instances[name]
+            total = sum(pools.values())
+            if total <= node.queue_size:
+                continue
+            who = ", ".join(f"{p} ({n})" for p, n in sorted(pools.items()))
+            via = ", ".join(sorted(ports[name]))
+            self.find("Q005", "warning", "queue", name, "Queue can overflow before its buffer pool runs out",
+                      f"Up to {total} buffers from {who} can be queued on {name} ({via}, assert when full), "
+                      f"but its queue holds {node.queue_size}. If {node.short} falls behind, the queue overflows "
+                      f"while the pools still have buffers, instead of the allocation failing safely.",
+                      current=node.queue_size, suggested=nice(total), unit="msgs",
+                      rationale=f"Make the queue at least as deep as the buffers that can reach it ({total}), shrink the "
+                                f"pools, or make {via} drop when full.")
 
     def buffer_pools(self) -> None:
         max_bins = self.const("BUFFERMGR_MAX_NUM_BINS")
