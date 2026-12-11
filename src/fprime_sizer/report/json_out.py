@@ -23,6 +23,7 @@ def to_dict(result: Result) -> dict[str, Any]:
             "fpp_files": dep.fpp_files,
             "base_rate_hz": dep.base_rate_hz,
             "base_rate_assumed": dep.base_rate_assumed,
+            "base_rate_inferred": dep.base_rate_inferred,
             "notes": dep.notes,
         },
         "options": {

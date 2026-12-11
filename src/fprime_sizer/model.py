@@ -137,6 +137,7 @@ class Deployment:
     rate_groups: list[RateGroup] = field(default_factory=list)
     base_rate_hz: Optional[float] = None
     base_rate_assumed: bool = True
+    base_rate_inferred: bool = False
     toolchain: Optional[str] = None
     tlm_packet_sets: dict[str, int] = field(default_factory=dict)  # set name -> #packets
     notes: list[str] = field(default_factory=list)  # ingestion caveats

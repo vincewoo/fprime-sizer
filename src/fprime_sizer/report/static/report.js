@@ -197,7 +197,7 @@
   // Rate groups
   (function rgs() {
     if (!D.rate_groups.length) { $("#rategroups").innerHTML = `<p class="hint">No rate groups found.</p>`; return; }
-    const note = dep.base_rate_assumed ? `<p class="hint">Rates assume a 1 Hz driver tick (pass <code>--base-rate-hz</code> for real rates); dividers come from the deployment's <code>DividerSet</code>.</p>` : "";
+    const note = dep.base_rate_inferred ? `<p class="hint">Driver tick inferred as ${dep.base_rate_hz} Hz from the rate group names and dividers (pass <code>--base-rate-hz</code> to override).</p>` : dep.base_rate_assumed ? `<p class="hint">Rates assume a 1 Hz driver tick (pass <code>--base-rate-hz</code> for real rates); dividers come from the deployment's <code>DividerSet</code>.</p>` : "";
     $("#rategroups").innerHTML = note + `<table class="t"><thead><tr><th>Rate group</th><th>Driver</th><th class="num">Divider</th><th class="num">Rate</th><th class="num">Priority</th><th>Members (in call order)</th><th>Findings</th></tr></thead><tbody>` +
       D.rate_groups.map((r) => `<tr class="clickable" data-inst="${esc(r.instance)}"><td class="mono">${esc(r.instance)}</td><td class="mono">${esc(r.driver ? short(r.driver) + (r.driver_index != null ? `[${r.driver_index}]` : "") : "–")}</td>
         <td class="num">${fmt(r.divider)}</td><td class="num">${r.rate_hz ? r.rate_hz.toPrecision(3) + " Hz" : "–"}</td><td class="num">${fmt(r.priority)}</td>

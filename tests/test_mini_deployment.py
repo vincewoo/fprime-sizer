@@ -83,3 +83,13 @@ def test_cli_bad_topology():
 
 def test_nice_rounding():
     assert [nice(x) for x in (0.2, 1, 9.1, 11, 51, 201, 1001)] == [1, 1, 10, 15, 60, 250, 1100]
+
+
+def test_base_rate_inferred_from_rate_group_names():
+    from fprime_sizer.model import Deployment, RateGroup
+    d = Deployment(name="x", topology="x", deployment_dir=".", fprime_root=None)
+    d.rate_groups = [RateGroup("Deploy.rg1Hz", "Svc.ActiveRateGroup", None, 1, 64, None, 11),
+                     RateGroup("Deploy.rg64Hz", "Svc.ActiveRateGroup", None, 0, 1, None, 10)]
+    analyze(d)
+    assert d.base_rate_hz == 64 and d.base_rate_inferred and not d.base_rate_assumed
+    assert {r.instance: r.rate_hz for r in d.rate_groups} == {"Deploy.rg1Hz": 1.0, "Deploy.rg64Hz": 64.0}

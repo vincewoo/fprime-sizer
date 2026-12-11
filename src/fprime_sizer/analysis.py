@@ -8,6 +8,7 @@ item says how it was computed so a developer can judge it. Runtime telemetry
 from __future__ import annotations
 
 import math
+import re
 from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Any, Optional
@@ -16,6 +17,8 @@ from . import knowledge
 from .hints import Options
 from .model import Deployment, Finding, Instance, SizingItem
 from .telemetry import Telemetry
+
+_NAME_HZ = re.compile(r"(\d+(?:\.\d+)?)\s*hz", re.I)
 
 QUEUE_MSG_OVERHEAD = 8  # per-message bookkeeping in Os::Queue implementations (approx.)
 BUFFER_STRUCT_OVERHEAD = 40  # sizeof(AllocatedBuffer) per BufferManager buffer (approx.)
@@ -549,10 +552,24 @@ class _Analyzer:
                           f"{biggest.name} has {what} of {need} B but {key} is {cap} B.", current=cap, suggested=need, unit="B")
 
     # ------------------------------------------------------------------ rate groups
+    def _infer_base_rate(self) -> Optional[float]:
+        """Driver tick implied by rate group names like rg64Hz (named rate x divider), if they all agree."""
+        bases = set()
+        for rg in self.dep.rate_groups:
+            m = _NAME_HZ.search(rg.instance.rsplit(".", 1)[-1])
+            if m and rg.divider:
+                bases.add(round(float(m.group(1)) * rg.divider, 6))
+        return bases.pop() if len(bases) == 1 else None
+
     def rate_groups(self) -> None:
         base = self.opts.base_rate_hz
+        inferred = False
+        if not base:
+            base = self._infer_base_rate()
+            inferred = bool(base)
         self.dep.base_rate_hz = base if base else 1.0
         self.dep.base_rate_assumed = not base
+        self.dep.base_rate_inferred = inferred
         for rg in self.dep.rate_groups:
             if rg.divider:
                 rg.rate_hz = self.dep.base_rate_hz / rg.divider
