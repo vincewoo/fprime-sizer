@@ -290,7 +290,11 @@ class _Analyzer:
                                 path.append(f"{node.short} buffer queue {e.depth}")
             if node.component in BUFFER_CONSUMERS:
                 continue
+            # When the handler's C++ shows where the buffer goes, follow only those ports.
+            fw = node.settings.get("buffer_forwards", {}).get(c.dst_port)
             for nc in self.dep.connections_from(c.dst):
+                if fw is not None and nc.src_port not in fw:
+                    continue
                 if _forward(nc) and nc.dst not in visited and nc.dst != pool:
                     frontier.append((nc, depth + 1))
         return held, path

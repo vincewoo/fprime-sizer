@@ -132,6 +132,36 @@ def find_calls(code: str, receiver: str, method: str) -> list[list[str]]:
     return out
 
 
+def _block_at(code: str, i: int) -> Optional[str]:
+    """Body of the ``{...}`` block whose opening brace is at ``code[i]``."""
+    depth, j = 1, i + 1
+    while j < len(code) and depth:
+        depth += {"{": 1, "}": -1}.get(code[j], 0)
+        j += 1
+    return code[i + 1 : j - 1] if depth == 0 else None
+
+
+def buffer_forwards(code: str, component: str, port: str) -> Optional[list[str]]:
+    """Output ports the ``Fw::Buffer`` received by ``<component>::<port>_handler`` is passed to; None if not determinable.
+
+    Known only when the handler uses the buffer just through its own methods (``buf.getSize()``) and as the
+    second argument of ``*_out(...)`` calls. Storing it or handing it to any other function makes it unknown.
+    """
+    code = strip_comments(code)
+    m = re.search(r"\b" + re.escape(component) + r"\w*\s*::\s*" + re.escape(port) + r"_handler\s*\(([^)]*)\)\s*(?:const\s*)?\{", code)
+    if not m:
+        return None
+    pm = re.search(r"Fw::Buffer\s*&?\s*(\w+)", m.group(1))
+    body = _block_at(code, m.end() - 1)
+    if not pm or body is None:
+        return None
+    name = re.escape(pm.group(1))
+    out_call = re.compile(r"(\w+)_out\s*\(\s*[^,()]+(?:\([^()]*\))?\s*,\s*" + name + r"\s*[,)]")
+    forwards = sorted(set(out_call.findall(body)))
+    rest = re.sub(r"\b" + name + r"\s*\.\s*\w+\s*\(", "", out_call.sub("", body))
+    return None if re.search(r"\b" + name + r"\b", rest) else forwards
+
+
 def strip_comments(code: str) -> str:
     code = re.sub(r"/\*.*?\*/", " ", code, flags=re.S)
     return re.sub(r"//[^\n]*", "", code)

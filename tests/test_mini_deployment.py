@@ -28,6 +28,10 @@ def test_model(mini_deployment):
     rgs = {r.instance: r for r in d.rate_groups}
     assert rgs["Deploy.rg1"].divider == 1 and rgs["Deploy.rg2"].divider == 2
     assert rgs["Deploy.rg1"].members == [("Deploy.tlm", "Run")]
+    # call arguments resolve through constants defined in the topology .cpp
+    assert d.instances["Deploy.rg2"].settings["resolved_args"]["RG_CONTEXT_BASE"] == 7
+    # buffer handlers are read from the C++ next to the component's .fpp
+    assert d.instances["Deploy.consumer"].settings["buffer_forwards"] == {"dataIn": ["dataReturnOut"]}
 
 
 def test_static_findings(mini_deployment):

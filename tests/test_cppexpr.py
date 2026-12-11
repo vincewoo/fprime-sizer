@@ -93,3 +93,28 @@ def test_config_headers_read_bool_flags(tmp_path):
 def test_find_calls_ignores_comments_inside_arguments():
     code = "Ns::acc.configure(det, 1, alloc, /* frame buffer size */ 128 // bytes\n);"
     assert cppexpr.find_calls(code, "Ns::acc", "configure") == [["det", "1", "alloc", "128"]]
+
+
+HANDLERS = """
+void Mgr::recvIn_handler(FwIndexType portNum, Fw::Buffer& buf, const Drv::ByteStreamStatus& status) {
+    if (status == OK) { this->parse(buf.getData(), buf.getSize()); }
+    // this->stash(buf);
+    this->recvReturnOut_out(0, buf);
+}
+void Mgr::fwdIn_handler(FwIndexType portNum, Fw::Buffer& fwBuffer) {
+    if (fwBuffer.getSize() == 0) { this->bufferReturn_out(0, fwBuffer); return; }
+    this->dataOut_out(static_cast<FwIndexType>(portNum), fwBuffer, ctx);
+}
+void Mgr::keepIn_handler(FwIndexType portNum, Fw::Buffer& buffer) {
+    this->m_queue.enqueue(buffer);
+}
+void OtherMgr::recvIn_handler(FwIndexType portNum, Fw::Buffer& b) { this->m_held = b; }
+"""
+
+
+def test_buffer_forwards_from_handler_code():
+    assert cppexpr.buffer_forwards(HANDLERS, "Mgr", "recvIn") == ["recvReturnOut"]
+    assert cppexpr.buffer_forwards(HANDLERS, "Mgr", "fwdIn") == ["bufferReturn", "dataOut"]
+    assert cppexpr.buffer_forwards(HANDLERS, "Mgr", "keepIn") is None  # stored: unknown
+    assert cppexpr.buffer_forwards(HANDLERS, "OtherMgr", "recvIn") is None
+    assert cppexpr.buffer_forwards(HANDLERS, "Mgr", "missingIn") is None

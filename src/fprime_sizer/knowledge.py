@@ -58,6 +58,18 @@ def _driver(default_index: int, method: str = "configure") -> Callable[[Deployme
     return fn
 
 
+def _uart(index: int) -> Callable[[Deployment, Instance], tuple[Optional[int], str]]:
+    def fn(dep: Deployment, inst: Instance) -> tuple[Optional[int], str]:
+        v, expr = _call_arg(inst, "open", index, dep)
+        if v is not None:
+            return v, f"{inst.short}.open() allocationSize argument ({expr})"
+        if expr is not None:
+            return None, f"{inst.short}.open() allocationSize argument {expr!r} not evaluable; add it to [alloc] in a hints file"
+        return None, f"{inst.short}.open() call not found; add the allocationSize to [alloc] in a hints file"
+
+    return fn
+
+
 def _space_packet_framer(dep: Deployment, inst: Instance) -> tuple[Optional[int], str]:
     p = _max_payload(dep)
     return 6 + p, f"6-byte Space Packet header + largest payload {p} (max of FW_COM_BUFFER_MAX_SIZE, FILEDOWNLINK_INTERNAL_BUFFER_SIZE)"
@@ -93,6 +105,8 @@ ALLOCATION_SIZE: dict[str, Callable[[Deployment, Instance], tuple[Optional[int],
     "Drv.TcpClient": _driver(4),
     "Drv.TcpServer": _driver(4),
     "Drv.Udp": _driver(2, "configureRecv"),
+    "Drv.PosixUartDriver": _uart(4),
+    "VxWorksDrv.VxWorksUartDriver": _uart(4),
     "Svc.Ccsds.SpacePacketFramer": _space_packet_framer,
     "Svc.FprimeFramer": _fprime_framer,
     "Svc.FrameAccumulator": _frame_accumulator,

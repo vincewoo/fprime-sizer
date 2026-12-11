@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
-from typing import Any, Iterable, Optional
+from typing import Any, Callable, Iterable, Optional
 
 from . import config_headers, cppexpr, prune
 from .model import AsyncPort, BufferBin, BufferPool, ComQueueConfig, ComQueueEntry, Connection, Deployment, Instance, RateGroup
@@ -300,6 +300,7 @@ def load(layout: ProjectLayout, topology: Optional[str] = None, excludes: Iterab
     opcode_size = ld.alias_size("FwOpcodeType", 4)
 
     # ---------------------------------------------------------------- instances
+    forwards_cache: dict[str, dict[str, list[str]]] = {}
     for ci in top.component_instance_map:
         comp = ci.component
         kind = _enum_name(comp.node.kind) if comp is not None else "passive"
@@ -325,6 +326,7 @@ def load(layout: ProjectLayout, topology: Optional[str] = None, excludes: Iterab
             inst.phase_code[phase] = (inst.phase_code.get(phase, "") + "\n" + spec.code).strip()
         if comp is not None:
             _fill_component(ld, inst, comp, enum_size, index_size, chan_id_size, opcode_size)
+            inst.settings["buffer_forwards"] = _buffer_forwards(ld, comp, forwards_cache)
         dep.instances[qn] = inst
 
     # ---------------------------------------------------------------- connections
@@ -368,7 +370,7 @@ def load(layout: ProjectLayout, topology: Optional[str] = None, excludes: Iterab
         inst.settings["scopes"] = scopes
         if calls:
             inst.settings["calls"] = calls
-            res = ld.resolver(scopes)
+            res = _with_cpp_consts(ld.resolver(scopes), cppexpr.extract_cpp_consts(cpp_text + "\n" + code))
             resolved = {}
             for arglists in calls.values():
                 for args in arglists:
@@ -552,6 +554,39 @@ def _fill_component(ld: _Loader, inst: Instance, comp, enum_size: int, index_siz
             inst.settings["msg_size_partial"] = True
 
 
+def _buffer_forwards(ld: _Loader, comp, cache: dict[str, dict[str, list[str]]]) -> dict[str, list[str]]:
+    """{buffer input port: output ports its handler passes the buffer to}, from the C++ next to the component's .fpp."""
+    key = comp.symbol.qualified_name
+    if key in cache:
+        return cache[key]
+    out: dict[str, list[str]] = {}
+    try:
+        src_dir = Path(comp.node.location.uri).parent
+        code = "\n".join(p.read_text(errors="ignore") for p in sorted(src_dir.glob("*.cpp")))
+    except Exception:
+        code = ""
+    if code:
+        short = key.split(".")[-1]
+        for name, pi in comp.port_map.items():
+            if type(pi).__name__ == "General" and ld.port_kind(pi)[0] in ("async", "sync", "guarded") and ld.port_carries_buffer(pi):
+                fw = cppexpr.buffer_forwards(code, short, name)
+                if fw is not None:
+                    out[name] = fw
+    cache[key] = out
+    return out
+
+
+def _with_cpp_consts(base_res: Callable[[str], Optional[int]], cpp_consts: dict[str, str]) -> Callable[[str], Optional[int]]:
+    """Fall back to constants defined in the topology C++ (``static const U32 X = 1024;``)."""
+    def res(name: str) -> Optional[int]:
+        v = base_res(name)
+        if v is None and name.split(".")[-1] in cpp_consts:
+            v = cppexpr.evaluate(cpp_consts[name.split(".")[-1]], base_res)
+        return v
+
+    return res
+
+
 def _buffer_pool(ld: _Loader, dep: Deployment, inst: Instance, cpp_text: str) -> BufferPool:
     pool = BufferPool(instance=inst.name)
     code = "\n".join(inst.phase_code.values())
@@ -566,14 +601,7 @@ def _buffer_pool(ld: _Loader, dep: Deployment, inst: Instance, cpp_text: str) ->
                 raw = cppexpr.extract_bins(sub) or cppexpr.extract_bin_initializers(cpp_text).get(var, {})
                 if raw:
                     break
-    cpp_consts = cppexpr.extract_cpp_consts(cpp_text + "\n" + code)
-    base_res = ld.resolver(scopes)
-
-    def res(name: str) -> Optional[int]:
-        v = base_res(name)
-        if v is None and name.split(".")[-1] in cpp_consts:
-            v = cppexpr.evaluate(cpp_consts[name.split(".")[-1]], base_res)
-        return v
+    res = _with_cpp_consts(ld.resolver(scopes), cppexpr.extract_cpp_consts(cpp_text + "\n" + code))
 
     indexed = []
     for idx_expr, fields in raw.items():
