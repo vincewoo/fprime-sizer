@@ -84,6 +84,13 @@ table.t tr.clickable:hover td { background: var(--surface-2); }
 .status { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; font-size: 12.5px; }
 .finding { display: grid; grid-template-columns: 100px 1fr auto; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--grid); }
 .finding:last-child { border-bottom: none; }
+.finding.clickable { cursor: pointer; border-radius: 6px; padding-left: 6px; padding-right: 6px; }
+.finding.clickable:hover { background: var(--surface-2); }
+/* Drill-down target briefly outlined after a finding is opened. */
+@keyframes flash { from { outline-color: var(--series-1); } to { outline-color: transparent; } }
+tr.flash, .card.flash { outline: 3px solid transparent; outline-offset: -2px; animation: flash 2s ease-out; }
+tr.flash td { background: var(--surface-2); }
+@media (prefers-reduced-motion: reduce) { tr.flash, .card.flash { animation: none; outline-color: var(--series-1); } }
 .finding .meta { color: var(--text-secondary); font-size: 12.5px; }
 .finding .ttl { font-weight: 600; }
 .finding .msg { margin-top: 2px; }

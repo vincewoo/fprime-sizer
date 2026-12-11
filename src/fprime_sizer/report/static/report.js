@@ -131,10 +131,36 @@
   })();
 
   // ---------------------------------------------------------------- findings
-  function findingHTML(f) {
+  const TAB_LABEL = Object.fromEntries($$("#tabs button").map((b) => [b.dataset.tab, b.textContent.trim()]));
+  const itemByTarget = {};
+  for (const i of D.items) (itemByTarget[i.target] = itemByTarget[i.target] || []).push(i);
+  const ITEM_TAB = { queue: "queues", "buffer-pool": "buffers", "buffer-bin": "buffers", comqueue: "comqueue", table: "tables", "static-memory": "static", "tlm-packet": "static" };
+  const CATEGORY_TAB = { queue: "queues", buffer: "buffers", comqueue: "comqueue", rategroup: "rategroups", table: "tables", memory: "static" };
+  // The tab that shows a finding's target: rate groups by name, then the target's sizing item, then the category.
+  function findingTab(f) {
+    if (D.rate_groups.some((r) => r.instance === f.target)) return "rategroups";
+    if (D.pools.some((p) => p.instance === f.target)) return "buffers";
+    const items = itemByTarget[f.target] || [];
+    const own = items.find((i) => ITEM_TAB[i.category] === CATEGORY_TAB[f.category]) || items[0];
+    if (own && ITEM_TAB[own.category]) return ITEM_TAB[own.category];
+    return CATEGORY_TAB[f.category] || (instByName[f.target] ? "graph" : "overview");
+  }
+  function jumpTo(f) {
+    const tab = findingTab(f);
+    selectTab(tab, true);
+    if (tab === "graph") { focusNode(f.target); return; }
+    $$(".flash").forEach((e) => e.classList.remove("flash"));
+    const el = $$(`#tab-${tab} [data-inst]`).find((e) => e.dataset.inst === f.target);
+    if (!el) { window.scrollTo({ top: 0 }); return; }
+    el.scrollIntoView({ block: "center" });
+    void el.offsetWidth;  // restart the animation when the same target is opened twice
+    el.classList.add("flash");
+  }
+  function findingHTML(f, i) {
     const cs = f.current != null || f.suggested != null
       ? `<div class="cs">${fmt(f.current)} <span class="arrow">→</span> <b>${fmt(f.suggested)}</b> ${esc(f.unit || "")}</div>` : "<div></div>";
-    return `<div class="finding"><div>${sevBadge(f.severity)}<div class="meta">${esc(f.rule)} · ${esc(f.category)}${f.evidence !== "static" ? " · " + esc(f.evidence) : ""}</div></div>
+    const go = i != null ? ` clickable" data-fi="${i}" title="Open ${esc(f.target)} in the ${esc(TAB_LABEL[findingTab(f)] || "report")} tab` : "";
+    return `<div class="finding${go}"><div>${sevBadge(f.severity)}<div class="meta">${esc(f.rule)} · ${esc(f.category)}${f.evidence !== "static" ? " · " + esc(f.evidence) : ""}</div></div>
       <div><div class="ttl">${esc(f.title)} <span class="meta mono">${esc(f.target)}</span></div><div class="msg">${esc(f.message)}</div>${f.rationale ? `<div class="why">${esc(f.rationale)}</div>` : ""}</div>${cs}</div>`;
   }
   (function findings() {
@@ -145,9 +171,13 @@
       const sev = new Set($$("#find-filters input[data-sev]").filter((x) => x.checked).map((x) => x.dataset.sev));
       const cat = $("#f-cat").value;
       const list = D.findings.filter((f) => sev.has(f.severity) && (!cat || f.category === cat));
-      $("#findings").innerHTML = list.length ? list.map(findingHTML).join("") : `<p class="hint">${D.findings.length ? "No findings match the filters." : "✓ No sizing findings."}</p>`;
+      $("#findings").innerHTML = list.length ? list.map((f) => findingHTML(f, D.findings.indexOf(f))).join("") : `<p class="hint">${D.findings.length ? "No findings match the filters." : "✓ No sizing findings."}</p>`;
     };
     $$("#find-filters input, #find-filters select").forEach((x) => x.addEventListener("change", draw));
+    $("#findings").addEventListener("click", (ev) => {
+      const row = ev.target.closest(".finding[data-fi]");
+      if (row && !window.getSelection().toString()) jumpTo(D.findings[Number(row.dataset.fi)]);
+    });
     draw();
   })();
 
@@ -195,7 +225,7 @@
       }).join("");
       const reqRows = reqs.map(([a, r]) => `<tr class="clickable" data-inst="${esc(a)}"><td class="mono">${esc(a)}</td><td class="num">${r.size != null ? fmt(r.size) + " B" : "unknown"}</td><td class="num">${fmt(r.held)}</td><td class="basis">${esc(r.basis)}<div class="small">in flight: ${esc((r.path || []).join(" + "))}</div></td></tr>`).join("");
       const fs = findingsFor(p.target);
-      return `<div class="card"><h2 class="mono">${esc(p.target)}</h2>
+      return `<div class="card" data-inst="${esc(p.target)}"><h2 class="mono">${esc(p.target)}</h2>
         <div class="kv"><div>Buffers</div><div>${fmt(p.current)} total · ${fmtB(p.memory_current)}</div>
         <div>Needed</div><div>${fmt(p.needed)} <span class="small">(${esc(p.basis)})</span></div>
         <div>Suggested</div><div><b>${fmt(p.suggested)}</b>${p.extra.suggested_bin_size ? ` × ${p.extra.suggested_bin_size} B (${fmtB(p.memory_suggested)})` : ""} ${statusBadge(p.status)}</div>
@@ -203,7 +233,7 @@
         <h3>Bins</h3><p class="hint">Bar = bin size; ticks = largest request of each client. BufferManager gives out the first free buffer that fits, scanning bins in order.</p>
         <table class="t"><thead><tr><th class="num">#</th><th class="num">Size</th><th class="num">Count</th><th class="num">Memory</th><th>Size vs requests</th><th>Used by</th><th>Configured as</th></tr></thead><tbody>${binRows}</tbody></table>
         <h3>Clients (allocators)</h3><table class="t"><thead><tr><th>Instance</th><th class="num">Largest request</th><th class="num">Max in flight</th><th>Basis</th></tr></thead><tbody>${reqRows || '<tr><td colspan="4" class="hint">No allocators connected.</td></tr>'}</tbody></table>
-        ${fs.length ? "<h3>Findings</h3>" + fs.map(findingHTML).join("") : ""}</div>`;
+        ${fs.length ? "<h3>Findings</h3>" + fs.map((f) => findingHTML(f)).join("") : ""}</div>`;
     }).join("");
     wireClicks($("#buffers-body"));
   })();
