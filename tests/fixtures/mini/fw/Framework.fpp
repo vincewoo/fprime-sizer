@@ -1,8 +1,10 @@
 # Minimal stand-ins for F´ framework definitions used by the test deployment.
 constant FW_COM_BUFFER_MAX_SIZE = 512
 constant FW_FILE_BUFFER_MAX_SIZE = 512
+constant FW_PARAM_BUFFER_MAX_SIZE = 128
 constant ComQueueComPorts = 2
 constant ComQueueBufferPorts = 1
+type FwSizeStoreType = U16
 
 module Fpp {
   module ToCpp {
@@ -29,6 +31,13 @@ module Fw {
   port BufferGet($size: U32) -> Fw.Buffer
   port BufferSend(ref fwBuffer: Fw.Buffer)
   port Com(ref data: Fw.ComBuffer, context: U32)
+  type ParamBuffer
+  type CmdArgBuffer
+  port Cmd(opCode: U32, cmdSeq: U32, ref args: Fw.CmdArgBuffer)
+  port CmdReg(opCode: U32)
+  port CmdResponse(opCode: U32, cmdSeq: U32, response: U8)
+  port PrmGet($id: U32, ref val: Fw.ParamBuffer) -> U8
+  port PrmSet($id: U32, ref val: Fw.ParamBuffer)
 }
 
 module Drv {

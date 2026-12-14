@@ -15,7 +15,7 @@ def rules(result):
 def test_model(mini_deployment):
     d = mini_deployment
     assert d.topology == "Deploy.Deploy"
-    assert len(d.instances) == 13
+    assert len(d.instances) == 14
     assert d.instances["Deploy.consumer"].queue_size == 3
     assert d.instances["Deploy.w1"].queue_size == 10  # resolved through Cfg.workerQueue
     assert d.config["BUFFERMGR_MAX_NUM_BINS"] == 1  # project config header
@@ -99,3 +99,38 @@ def test_base_rate_inferred_from_rate_group_names():
     analyze(d)
     assert d.base_rate_hz == 64 and d.base_rate_inferred and not d.base_rate_assumed
     assert {r.instance: r.rate_hz for r in d.rate_groups} == {"Deploy.rg1Hz": 1.0, "Deploy.rg64Hz": 64.0}
+
+
+def test_parameter_details(mini_deployment):
+    s = mini_deployment.instances["Deploy.settings"]
+    got = {p.name: (p.id, p.type, p.bytes, p.external) for p in s.params}
+    assert got == {
+        "MODE": (0x0E10, "U8", 1, False),  # base id 0x0E00 + local id 0x10
+        "GAINS": (0x0E11, "App.Gains", 16, False),
+        "LABEL": (0x0E12, "string size 40", 42, False),  # 2-byte length prefix
+        "BIG_TABLE": (0x0E13, "App.Table", 256, True),
+    }
+    # the summary fields stay consistent with the detail
+    assert s.n_params == 4 and sorted(s.param_sizes) == [1, 16, 42]
+    assert s.max_param_size == 256
+    assert all(not i.params for n, i in mini_deployment.instances.items() if n != "Deploy.settings")
+
+
+def test_parameter_too_big_for_param_buffer(mini_deployment):
+    r = analyze(mini_deployment)
+    t = next(f for f in r.findings if f.rule == "T005" and f.target == "FW_PARAM_BUFFER_MAX_SIZE")
+    assert t.current == 128 and t.suggested == 256
+
+
+def test_parameters_in_reports(tmp_path, capsys):
+    html, js = tmp_path / "r.html", tmp_path / "r.json"
+    main(["analyze", str(DEPLOY), "--fail-on", "never", "-q", "--html", str(html), "--json", str(js)])
+    inst = next(i for i in json.loads(js.read_text())["instances"] if i["name"] == "Deploy.settings")
+    assert {"name": "LABEL", "id": 0x0E12, "type": "string size 40", "bytes": 42, "external": False} in inst["params"]
+    page = html.read_text()
+    assert 'id="params-card"' in page and 'id="params-filter"' in page
+    capsys.readouterr()
+    main(["analyze", str(DEPLOY), "--fail-on", "never", "-v"])
+    out = capsys.readouterr().out
+    assert "Parameters, largest first" in out
+    assert out.index("BIG_TABLE") < out.index("LABEL") < out.index("GAINS") < out.index("MODE")
