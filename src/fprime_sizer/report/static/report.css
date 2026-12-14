@@ -78,6 +78,10 @@ table.t th { text-align: left; color: var(--text-secondary); font-weight: 500; b
 table.t td { border-bottom: 1px solid var(--grid); padding: 6px 8px; vertical-align: top; }
 table.t td.num, table.t th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 table.t tr.clickable { cursor: pointer; }
+table.t th.sortable button { all: unset; cursor: pointer; display: inline-flex; gap: 4px; align-items: center; }
+table.t th.sortable button:focus-visible { outline: 2px solid var(--series-1); outline-offset: 2px; border-radius: 3px; }
+table.t th.sortable[aria-sort="none"] .sort-ind { opacity: 0.35; }
+table.t th.sortable[aria-sort="ascending"], table.t th.sortable[aria-sort="descending"] { color: var(--text-primary); }
 table.t tr.clickable:hover td { background: var(--surface-2); }
 .basis { color: var(--text-secondary); font-size: 12.5px; max-width: 520px; }
 

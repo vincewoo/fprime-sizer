@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 
 from . import config_headers, cppexpr, prune
-from .model import AsyncPort, BufferBin, BufferPool, ComQueueConfig, ComQueueEntry, Connection, Deployment, Instance, RateGroup
+from .model import AsyncPort, BufferBin, BufferPool, ComQueueConfig, ComQueueEntry, Connection, Deployment, Instance, ParamInfo, RateGroup
 from .project import ProjectLayout, collect_cpp_files, collect_fpp_files
 
 PATTERN_GRAPHS = {"Command", "CommandRegistration", "CommandResponse", "Events", "TextEvents", "Telemetry", "Parameters", "Time", "Health"}
@@ -194,6 +194,19 @@ class _Loader:
             return None if base is None else base + spec[1]
         return None
 
+    def type_label(self, t: Any) -> str:
+        """FPP spelling of a type for reports: qualified name of a defined type, else its primitive name."""
+        if t is None:
+            return "?"
+        sym = getattr(t, "def_symbol", None)
+        qn = getattr(sym, "qualified_name", None)
+        if qn:
+            return qn
+        if type(t).__name__ == "String":
+            n = getattr(t, "value", None)
+            return f"string size {n}" if n else "string"
+        return str(t)
+
     def channel_value_size(self, ct: Any) -> int:
         """Serialized size of a telemetry channel value (strings are truncated to FW_TLM_STRING_MAX_SIZE)."""
         s = self.type_size(ct) or 0
@@ -348,6 +361,7 @@ def load(layout: ProjectLayout, topology: Optional[str] = None, excludes: Iterab
             stack_size=ci.stack_size,
             priority=ci.priority,
             cpu=ci.cpu if (ci.cpu is not None and ci.cpu >= 0) else None,
+            base_id=getattr(ci, "base_id", None),
         )
         try:
             inst.location = ci.node.location.display
@@ -573,13 +587,18 @@ def _fill_component(ld: _Loader, inst: Instance, comp, enum_size: int, index_siz
     inst.n_containers = len(getattr(comp, "container_map", None) or {})
     # Params
     max_p = 0
-    for p in comp.param_map.values():
+    for local_id, p in comp.param_map.items():
         inst.n_params += 1
         t = getattr(p, "param_type", None) or getattr(p, "type", None)
-        psize = ld.type_size(t) or 0
+        size = ld.type_size(t)
+        psize = size or 0
         max_p = max(max_p, psize)
-        if not getattr(p, "is_external", False):
+        external = bool(getattr(p, "is_external", False))
+        if not external:
             inst.param_sizes.append(psize)
+        pid = inst.base_id + local_id if inst.base_id is not None and isinstance(local_id, int) else None
+        name = getattr(p, "name", None) or getattr(getattr(p, "node", None), "name", "?")
+        inst.params.append(ParamInfo(name, pid, ld.type_label(t), size, external))
     inst.max_param_size = max_p
     if inst.kind in ("active", "queued"):
         known = [s for s in sizes if s is not None]

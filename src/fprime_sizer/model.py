@@ -24,6 +24,17 @@ class AsyncPort:
 
 
 @dataclass
+class ParamInfo:
+    """One parameter of a component instance, with its serialized value size."""
+
+    name: str  # parameter name, e.g. "GAINS"
+    id: Optional[int]  # topology-wide id (instance base id + local id), None if unknown
+    type: str  # FPP type, e.g. "U32", "App.Gains", "string size 40"
+    bytes: Optional[int]  # serialized value size, None if unknown
+    external: bool = False  # stored by the component, not by the parameter database
+
+
+@dataclass
 class Instance:
     name: str  # fully qualified, e.g. "ComCcsds.comQueue"
     component: str  # component type, e.g. "Svc.ComQueue"
@@ -34,6 +45,7 @@ class Instance:
     priority: Optional[int] = None
     cpu: Optional[int] = None
     location: str = ""
+    base_id: Optional[int] = None
     async_ports: list[AsyncPort] = field(default_factory=list)
     msg_size: Optional[int] = None  # estimated queue message size (bytes)
     n_commands: int = 0
@@ -43,6 +55,7 @@ class Instance:
     n_params: int = 0
     n_containers: int = 0  # data product containers the component can produce
     param_sizes: list[int] = field(default_factory=list)  # serialized size of each non-external parameter
+    params: list[ParamInfo] = field(default_factory=list)  # every parameter, external ones included
     tlm_bytes: int = 0  # serialized bytes of all channels (id + time + value)
     max_event_args: int = 0
     max_channel_size: int = 0

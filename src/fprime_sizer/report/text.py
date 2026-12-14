@@ -139,3 +139,27 @@ def _items(con: Console, result: Result) -> None:
             t.add_row(i.label, _v(i.current), _v(i.needed), _v(i.suggested), f"[{STATUS_STYLE.get(i.status, '')}]{i.status}[/]",
                       _bytes(i.memory_current), i.basis)
         con.print(t)
+    _parameters(con, result.deployment)
+
+
+def _parameters(con: Console, dep, limit: int = 20) -> None:
+    """Largest parameters first, so the ones that drive FW_PARAM_BUFFER_MAX_SIZE stand out."""
+    rows = [(i, p) for i in dep.instances.values() for p in i.params]
+    if not rows:
+        return
+    rows.sort(key=lambda r: (r[1].bytes is None, -(r[1].bytes or 0), r[0].name, r[1].name))
+    cap = dep.constants.get("FW_PARAM_BUFFER_MAX_SIZE", dep.config.get("FW_PARAM_BUFFER_MAX_SIZE"))
+    shown = rows[:limit]
+    title = f"Parameters, largest first ({len(shown)} of {len(rows)})" if len(rows) > limit else "Parameters, largest first"
+    if cap is not None:
+        title += f"; FW_PARAM_BUFFER_MAX_SIZE = {cap} B"
+    t = Table(title=title, expand=True)
+    for col, kw in (("Instance", {}), ("Parameter", {}), ("ID", {"justify": "right"}), ("Type", {}),
+                    ("Size", {"justify": "right"}), ("External", {})):
+        t.add_column(col, **kw)
+    for inst, p in shown:
+        over = cap is not None and p.bytes is not None and p.bytes > cap
+        size = "unknown" if p.bytes is None else f"[red]{p.bytes} B[/]" if over else f"{p.bytes} B"
+        t.add_row(inst.name, p.name, "-" if p.id is None else f"0x{p.id:X}", p.type, size,
+                  "yes" if p.external else "")
+    con.print(t)

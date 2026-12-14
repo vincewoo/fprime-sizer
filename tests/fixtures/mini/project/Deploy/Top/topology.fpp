@@ -33,6 +33,8 @@ module Deploy {
 
   instance tlm: Svc.TlmChan base id 0x0C00 queue size 5 stack size 8192 priority 15
 
+  instance settings: App.Settings base id 0x0E00
+
   instance comQueue: Svc.ComQueue base id 0x0D00 queue size 10 stack size 8192 priority 25 {
     phase Fpp.ToCpp.Phases.configComponents """
     Svc::ComQueue::QueueConfigurationTable configurationTable;
@@ -58,6 +60,7 @@ module Deploy {
     instance rg2
     instance tlm
     instance comQueue
+    instance settings
 
     connections Data {
       driver.allocate -> pool.bufferGetCallee

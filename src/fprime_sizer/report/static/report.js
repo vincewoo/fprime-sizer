@@ -383,6 +383,68 @@
     Object.entries(D.constants).map(([k, v]) => `<tr><td class="mono">${esc(k)}</td><td class="num">${fmt(v)}</td><td class="small">FPP constant</td></tr>`).join("") +
     Object.entries(D.config).map(([k, v]) => `<tr><td class="mono">${esc(k)}</td><td class="num">${fmt(v)}</td><td class="small mono">${esc(D.config_sources[k] || "")}</td></tr>`).join("") + "</tbody></table>";
 
+  // Parameters: one row per parameter, sortable by any column, largest first.
+  (function parameters() {
+    const rows = D.instances.flatMap((i) => (i.params || []).map((p) => ({ ...p, instance: i.name, component: i.component })));
+    $("#params-card").style.display = rows.length ? "" : "none";
+    if (!rows.length) return;
+    const cap = D.constants.FW_PARAM_BUFFER_MAX_SIZE != null ? D.constants.FW_PARAM_BUFFER_MAX_SIZE : D.config.FW_PARAM_BUFFER_MAX_SIZE;
+    const stored = rows.filter((p) => !p.external);
+    const total = stored.reduce((a, p) => a + (p.bytes || 0), 0);
+    const over = rows.filter((p) => cap != null && p.bytes != null && p.bytes > cap);
+    const unknown = rows.filter((p) => p.bytes == null).length;
+    const hex = (n) => n == null ? "–" : "0x" + n.toString(16).toUpperCase();
+    const maxBytes = Math.max(1, cap || 0, ...rows.map((p) => p.bytes || 0));
+    const COLS = [
+      { key: "instance", label: "Instance" },
+      { key: "name", label: "Parameter" },
+      { key: "id", label: "ID", num: true },
+      { key: "type", label: "Type" },
+      { key: "bytes", label: "Size", num: true },
+      { key: "bytes", label: cap != null ? `vs FW_PARAM_BUFFER_MAX_SIZE (${cap} B)` : "", bar: true },
+      { key: "external", label: "Stored in" },
+    ];
+    let sortKey = "bytes", sortDir = -1, query = "";
+    const cmp = (a, b) => {
+      const x = a[sortKey], y = b[sortKey];
+      if (x == null && y == null) return 0;
+      if (x == null) return 1; // unknown sizes always sort last
+      if (y == null) return -1;
+      return sortDir * (typeof x === "string" ? x.localeCompare(y) : Number(x) - Number(y));
+    };
+    $("#params-summary").innerHTML = `${fmt(rows.length)} parameter${rows.length === 1 ? "" : "s"} on ${fmt(new Set(rows.map((p) => p.instance)).size)} instance(s).
+      The parameter database holds ${fmt(stored.length)} of them, ${fmtB(total)} of serialized values; external parameters are stored by their component.` +
+      (cap != null ? ` Each value must fit FW_PARAM_BUFFER_MAX_SIZE (${fmt(cap)} B)${over.length ? `: <b>${over.length} ${over.length === 1 ? "does" : "do"} not</b>` : ""}.` : "") +
+      (unknown ? ` ${unknown} size(s) unknown.` : "");
+    function render() {
+      const q = query.trim().toLowerCase();
+      const shown = rows.filter((p) => !q || [p.instance, p.name, p.type, p.component].some((v) => String(v).toLowerCase().includes(q)))
+        .sort((a, b) => cmp(a, b) || a.instance.localeCompare(b.instance) || a.name.localeCompare(b.name));
+      const head = COLS.map((c) => {
+        if (c.bar) return `<th>${esc(c.label)}</th>`;
+        const active = c.key === sortKey;
+        const sort = active ? (sortDir < 0 ? "descending" : "ascending") : "none";
+        return `<th class="sortable${c.num ? " num" : ""}" aria-sort="${sort}"><button type="button" data-key="${c.key}">${esc(c.label)}<span class="sort-ind">${active ? (sortDir < 0 ? "▼" : "▲") : "↕"}</span></button></th>`;
+      }).join("");
+      const body = shown.map((p) => {
+        const big = cap != null && p.bytes != null && p.bytes > cap;
+        const bar = p.bytes == null ? "" : `<span class="ubar" title="${p.bytes} B${cap != null ? ` of ${cap} B` : ""}"><span class="fill" style="width:${Math.min(100, 100 * p.bytes / maxBytes)}%;background:${big ? "var(--status-critical)" : "var(--series-1)"}"></span>${cap != null ? `<span class="tick" style="left:calc(${100 * cap / maxBytes}% - 1px)"></span>` : ""}</span>`;
+        return `<tr class="clickable" data-inst="${esc(p.instance)}"><td class="mono">${esc(p.instance)}</td><td class="mono">${esc(p.name)}</td><td class="num mono">${hex(p.id)}</td><td class="mono">${esc(p.type)}</td>
+          <td class="num">${p.bytes == null ? "unknown" : fmt(p.bytes) + " B"}</td><td>${bar}${big ? ` <span class="status" title="Larger than FW_PARAM_BUFFER_MAX_SIZE"><span class="sev-dot" style="background:var(--status-critical)"></span>▲ Exceeds buffer</span>` : ""}</td><td>${p.external ? "component (external)" : "parameter database"}</td></tr>`;
+      }).join("");
+      $("#params-body").innerHTML = `<table class="t" id="params-table"><thead><tr>${head}</tr></thead><tbody>${body || `<tr><td colspan="${COLS.length}" class="hint">No parameter matches “${esc(query)}”.</td></tr>`}</tbody></table>`;
+      $$("th.sortable button", $("#params-body")).forEach((b) => b.addEventListener("click", () => {
+        const k = b.dataset.key;
+        if (k === sortKey) sortDir = -sortDir;
+        else { sortKey = k; sortDir = k === "bytes" ? -1 : 1; }
+        render();
+      }));
+      wireClicks($("#params-body"));
+    }
+    $("#params-filter").addEventListener("input", (e) => { query = e.target.value; render(); });
+    render();
+  })();
+
   // Hide tabs with nothing to show; put the relevant ones first for the deployment's profile.
   (function arrangeTabs() {
     const has = {
