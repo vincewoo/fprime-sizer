@@ -362,6 +362,32 @@
     wireClicks($("#rategroups-body"));
   })();
 
+  // Task priorities: every thread (active components and driver read threads), highest priority first.
+  (function tasks() {
+    const T = D.tasks || [];
+    $("#tasks-card").style.display = T.length ? "" : "none";
+    if (!T.length) return;
+    const order = D.lower_priority_is_higher ? "lower number = higher priority" : "higher number = higher priority";
+    const counts = {};
+    T.forEach((t) => { if (t.priority != null) counts[t.priority] = (counts[t.priority] || 0) + 1; });
+    let rank = 0, prev;
+    const rows = T.map((t, k) => {
+      if (t.priority == null) return { t, rank: null };
+      if (t.priority !== prev) { rank = k + 1; prev = t.priority; }
+      return { t, rank };
+    });
+    const role = (t) => t.is_rate_group ? `rate group${t.rate_hz ? ` @ ${t.rate_hz.toPrecision(3)} Hz` : ""}`
+      : t.driven_by.length ? `driven by ${t.driven_by.map((r) => esc(short(r))).join(", ")}` : "–";
+    const unknown = T.filter((t) => t.priority == null).length;
+    $("#tasks-body").innerHTML = `<p class="hint">${fmt(T.length)} thread(s), sorted highest priority first (${order}). Ties share a rank and are marked "shared".${unknown ? ` ${unknown} priority(ies) unknown, listed last.` : ""}</p>` +
+      `<table class="t"><thead><tr><th class="num">Rank</th><th>Task</th><th>Component</th><th>Type</th><th class="num">Priority</th><th class="num">Core</th><th class="num">Stack</th><th class="num">Queue</th><th>Role</th></tr></thead><tbody>` +
+      rows.map(({ t, rank }) => `<tr class="clickable" data-inst="${esc(t.name)}"><td class="num">${rank == null ? "–" : rank}</td><td class="mono">${esc(t.name)}</td><td class="mono small">${esc(t.component)}</td>
+        <td class="small">${esc(t.kind)}</td><td class="num">${t.priority == null ? "unknown" : fmt(t.priority)}${t.priority != null && counts[t.priority] > 1 ? ' <span class="small">(shared)</span>' : ""}</td>
+        <td class="num">${t.cpu != null ? t.cpu : "any"}</td><td class="num">${t.stack_size != null ? fmtB(t.stack_size) : "–"}</td><td class="num">${t.queue_size != null ? fmt(t.queue_size) : "–"}</td>
+        <td class="small">${t.is_rate_group ? "<b>" + role(t) + "</b>" : role(t)}</td></tr>`).join("") + "</tbody></table>";
+    wireClicks($("#tasks-body"));
+  })();
+
   // Static resources (StaticMemory blocks, telemetry packets)
   (function staticResources() {
     const mem = D.items.filter((i) => i.category === "static-memory");

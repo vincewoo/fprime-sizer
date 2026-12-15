@@ -69,3 +69,28 @@ def test_rate_groups_of_different_rates_sharing_a_priority_warn_once():
     got = _found(d)
     assert ("R001", "warning", "fast") in got
     assert not {r for r, _, _ in got} & {"R004"}
+
+
+def test_task_table_lists_every_thread_highest_priority_first():
+    d = _dep()
+    _rg(d, "rg", 1, 40, 2)
+    _task(d, "busy", 50, 2)
+    _task(d, "mystery", None, None)
+    d.instances["uart"] = Instance("uart", "Drv.PosixUartDriver", "passive", "App",
+                                   settings={"thread": {"priority": 80, "cpu": None}})
+    d.instances["lib"] = Instance("lib", "App.Lib", "passive", "App")
+    d.rate_groups[0].members.append(("busy", "schedIn"))
+    r = analyze(d, Options(base_rate_hz=64.0))
+    assert [t["name"] for t in r.tasks] == ["uart", "busy", "rg", "mystery"]
+    by = {t["name"]: t for t in r.tasks}
+    assert by["uart"]["kind"] == "driver thread"
+    assert by["rg"]["is_rate_group"] and by["rg"]["rate_hz"] == 64.0
+    assert by["busy"]["driven_by"] == ["rg"]
+
+
+def test_task_table_follows_vxworks_priority_order():
+    d = _dep("vxworks")
+    _task(d, "low", 200, None)
+    _task(d, "high", 5, None)
+    r = analyze(d, Options(base_rate_hz=64.0))
+    assert [t["name"] for t in r.tasks] == ["high", "low"] and r.lower_priority_is_higher

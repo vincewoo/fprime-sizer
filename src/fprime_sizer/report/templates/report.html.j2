@@ -68,7 +68,8 @@
   <section id="tab-comqueue" class="tab"><div class="card"><h2>ComQueue priority queues</h2>
     <p class="hint">Each entry buffers packets from one source until the link is ready. Needed = packets per source burst × backlog cycles (or the telemetry high-water mark).</p>
     <div id="comqueue-body"></div></div></section>
-  <section id="tab-rategroups" class="tab"><div class="card"><h2>Rate groups</h2><div id="rategroups-body"></div></div></section>
+  <section id="tab-rategroups" class="tab"><div class="card"><h2>Rate groups</h2><div id="rategroups-body"></div></div>
+    <div class="card" id="tasks-card"><h2>Task priorities</h2><div id="tasks-body"></div></div></section>
   <section id="tab-static" class="tab">
     <div class="card" id="static-mem-card"><h2>Static memory blocks</h2>
       <p class="hint">Svc.StaticMemory hands out one fixed block per port index. Each client may allocate only once at a time and no more than the block size.</p>
