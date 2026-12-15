@@ -135,6 +135,16 @@ def tlmpacketizer_packets_per_run(dep: Deployment) -> tuple[int, str]:
     return n, f"{n} packets in the largest telemetry packet set"
 
 
+# --------------------------------------------------------------------------- data flow
+
+# Where data arriving on an input port goes next, for components whose C++ hands the buffer to a helper the
+# handler parser cannot follow ({component: {input port: [output ports]}}). Used to lay out uplink and
+# downlink paths; the C++ reading (``buffer_forwards``) is used for every other component.
+DATA_FLOWS: dict[str, dict[str, list[str]]] = {
+    # dataIn_handler -> handleSynchronousSend / handleAsynchronousSend -> drvSendOut
+    "Svc.ComStub": {"dataIn": ["drvSendOut"], "drvReceiveIn": ["dataOut"]},
+}
+
 # --------------------------------------------------------------------------- defaults for bursts
 
 DEFAULT_EVENT_BURST = 10  # events emitted back-to-back during a typical anomaly/command burst

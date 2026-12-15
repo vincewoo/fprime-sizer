@@ -1,6 +1,18 @@
 # Design: a "Paths" view for the HTML report
 
-Status: proposal. Mockup: [`mockup.html`](mockup.html), static and hand-written from the data in
+Status: phase 1 built (`src/fprime_sizer/paths.py`, the Paths tab in the report). Phases 2 and 3 are still proposals.
+
+What phase 1 does differently from the text below:
+
+- Uplink and downlink paths follow the link's **data**, not one buffer: a framer or deframer that copies into a new
+  buffer still continues the path. Buffer paths ("Buffers from *pool*") are listed separately, one per route of each
+  allocator, so the uplink appears both as one data path and as two buffer routes (driver → frameAccumulator,
+  frameAccumulator → fileUplink). The ownership tracks of phase 2 would merge them.
+- Findings are placed with a new `Finding.scope` (the allocators or ComQueue entries a pool or ComQueue finding is
+  about) instead of a list of path ids, because the paths are built after the rules run.
+- `knowledge.DATA_FLOWS` covers ComStub, whose `dataIn` handler passes the buffer to a helper that the C++ reader
+  cannot follow.
+- The first path shown is the one with the worst finding and, among those, the most findings. Mockup: [`mockup.html`](mockup.html), static and hand-written from the data in
 `examples/ref-undersized-report.html`. Open it in a browser.
 
 ## Problem

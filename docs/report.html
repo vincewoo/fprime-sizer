@@ -27,7 +27,7 @@
 <a href="examples.html">Example reports</a>
 <h4>Guide</h4>
 <a href="report.html" aria-current="page">Reading the report</a>
-<div class="toc"><a href="#overview">Overview</a><a href="#topology">Topology</a><a href="#queues">Queues</a><a href="#buffer-pools">Buffer pools</a><a href="#comqueue">ComQueue</a><a href="#rate-groups">Rate groups</a><a href="#config-tables">Config &amp; tables</a><a href="#assumptions">Assumptions</a></div>
+<div class="toc"><a href="#overview">Overview</a><a href="#topology">Topology</a><a href="#paths">Paths</a><a href="#queues">Queues</a><a href="#buffer-pools">Buffer pools</a><a href="#comqueue">ComQueue</a><a href="#rate-groups">Rate groups</a><a href="#config-tables">Config &amp; tables</a><a href="#assumptions">Assumptions</a></div>
 <a href="telemetry.html">Runtime telemetry</a>
 <a href="hints.html">Hints file</a>
 <a href="ci.html">Using it in CI</a>
@@ -44,9 +44,10 @@ each section links to the same tab there.</p>
 was used, and the source: the tag (or <code>git describe</code>) and commit of the repository holding the deployment.
 If any file the analysis read had uncommitted changes, a yellow banner names it, since the report then describes a
 local edit rather than that commit. The chips on the right count findings by severity. <strong>◐ Theme</strong> switches between light and dark.</p>
-<div class="note"><p>Every tab has its own address. Add <code>#overview</code>, <code>#graph</code>, <code>#queues</code>,
+<div class="note"><p>Every tab has its own address. Add <code>#overview</code>, <code>#graph</code>, <code>#paths</code>, <code>#queues</code>,
 <code>#buffers</code>, <code>#comqueue</code>, <code>#rategroups</code>, <code>#tables</code> or <code>#about</code>
-to the report's URL to open that tab, for example in a review comment.</p></div>
+to the report's URL to open that tab, for example in a review comment. A single path has its own address too: use
+<strong>Copy link</strong> on the Paths tab.</p></div>
 
 <h2 id="overview">Overview</h2>
 <figure><img src="assets/img/overview.webp" width="1280" height="800" loading="lazy" alt="Overview tab with tiles, the memory chart and findings.">
@@ -86,6 +87,33 @@ passive, buffer pool); nodes with findings get a red or yellow outline and show 
 <figure><img src="assets/img/graph-errors.webp" width="1280" height="800" loading="lazy" alt="Topology graph with the Errors highlight on: four instances with errors are outlined in red and everything else is faded.">
 <figcaption><strong>Errors</strong> on: the four instances with an error stand out across three subtopologies. <a class="open-demo" href="examples/ref-undersized-report.html#graph">Open in the demo →</a></figcaption></figure>
 <p>Clicking a row in the Queues, Buffer pools, ComQueue or Rate groups tables jumps to that instance in the graph.</p>
+
+<h2 id="paths">Paths</h2>
+<figure><img src="assets/img/paths.webp" width="1280" height="800" loading="lazy" alt="Paths tab showing the uplink from the link driver to FileUplink as a row of cards.">
+<figcaption>The end of the uplink from the driver to FileUplink: the router hands files to FileUplink's queue, which asserts when full and can overflow before the buffer pool runs out (<code>Q005</code>). The ⑂ chip switches to the command branch. <a class="open-demo" href="examples/ref-undersized-report.html#paths">Open in the demo →</a></figcaption></figure>
+<p>One route through the topology at a time, left to right, for when the graph is too busy to follow. Each card is an
+instance and each arrow a connection, labelled with its ports and call kind. An async arrow also shows what happens
+when the receiver's queue is full: <em>assert when full</em> is the one to watch. The list on the
+left groups the paths, worst finding first:</p>
+<ul>
+  <li><strong>Uplink</strong>: from each link driver's received data through the deframers and router to where it ends up
+  (FileUplink, the command dispatcher, …).</li>
+  <li><strong>Downlink</strong>: from each ComQueue source, through its ComQueue entry and the framers, to the driver
+  that sends it.</li>
+  <li><strong>Buffers from <em>pool</em></strong>: for each client of a buffer pool, every route its buffers can take and how
+  many each stage can hold. These are the routes the in-flight bound (<code>B003</code>) and <code>Q005</code> add up, so the
+  numbers match the Buffer pools tab.</li>
+</ul>
+<p>A card shows only what matters on that path: what the stage allocates and from which pool, how many buffers it holds,
+its ComQueue entry or message queue (with the needed vs current bar), and the findings that concern it. Findings on a
+pool appear on the stages that allocate from it, and findings on a ComQueue entry only on the paths through that entry.
+Chips above and below a card are connections that are not on the path; on an active or queued stage they share its
+queue. A <strong>⑂</strong> chip marks where the data can also go elsewhere; click it to follow that branch. Below the
+lane are the path's findings, with the stage numbers they concern, and the path as a table. Click a stage name to see it
+in the topology.</p>
+<p>You can reach a path from wherever the question comes up: <strong>Show path</strong> on a finding, the
+<em>Paths</em> column of the Queues, Buffer pools and ComQueue tables, and <em>Paths through this instance</em> in the
+topology side panel.</p>
 
 <h2 id="queues">Queues</h2>
 <figure><img src="assets/img/queues.webp" width="1280" height="800" loading="lazy" alt="Queues table with needed versus current bars.">

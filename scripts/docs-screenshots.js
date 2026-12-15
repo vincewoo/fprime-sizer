@@ -50,6 +50,11 @@ async function shot(page, encoder, name) {
   await page.click('#g-sev [data-sev="error"]');
   await page.waitForTimeout(800);
   await shot(page, encoder, "graph-errors");
+  // Paths: the uplink to FileUplink, which carries pool and queue findings.
+  await page.goto(report + "#paths/" + encodeURIComponent("uplink:Ref.comDriver:FileHandling.fileUplink"));
+  await page.waitForTimeout(300);
+  await page.evaluate(() => { const l = document.querySelector(".lane-wrap"); l.scrollLeft = l.scrollWidth; });
+  await shot(page, encoder, "paths");
   // The unmodified Ref report, for its card on the landing and examples pages.
   await page.goto("file://" + path.join(root, "examples", "ref-report.html") + "#overview");
   await page.waitForTimeout(300);
