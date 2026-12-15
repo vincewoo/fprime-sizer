@@ -73,6 +73,8 @@ class Result:
     queue_models: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     telemetry: Optional[Telemetry] = None
     comparison: Optional[Any] = None  # baseline.Comparison when run with --baseline
+    tasks: list[dict[str, Any]] = field(default_factory=list)  # every thread, highest priority first
+    lower_priority_is_higher: bool = False
 
     def counts(self) -> dict[str, int]:
         c = {"error": 0, "warning": 0, "info": 0}
@@ -124,6 +126,7 @@ class _Analyzer:
         self.tables()
         self.rate_groups()
         self.task_layout()
+        self.task_table()
         self.static_components()
         self.misc_memory()
         order = {"error": 0, "warning": 1, "info": 2}
@@ -980,6 +983,38 @@ class _Analyzer:
                           f"{name} (priority {rg.priority}, core {inst.cpu}) shares its priority with {', '.join(equal)}; "
                           f"a tick can wait until that thread blocks or its time slice ends.",
                           current=rg.priority, rationale=f"Priorities compared with {order}.")
+
+    def task_table(self) -> None:
+        """Every thread in the deployment (active components and driver read threads), highest priority first."""
+        inverted = self.priority_inverted()
+        rgs = {rg.instance: rg for rg in self.dep.rate_groups}
+        driven_by: dict[str, list[str]] = defaultdict(list)
+        for rg in self.dep.rate_groups:
+            for member, _port in rg.members:
+                if rg.instance not in driven_by[member]:
+                    driven_by[member].append(rg.instance)
+        tasks = []
+        for inst in self.dep.instances.values():
+            thread = inst.settings.get("thread")
+            if inst.kind == "active":
+                prio, cpu, kind = inst.priority, inst.cpu, "active component"
+            elif thread:
+                prio, cpu, kind = thread.get("priority"), thread.get("cpu"), "driver thread"
+            else:
+                continue
+            rg = rgs.get(inst.name)
+            tasks.append({
+                "name": inst.name, "component": inst.component, "kind": kind,
+                "priority": prio, "cpu": cpu,
+                "stack_size": inst.stack_size if inst.kind == "active" else None,
+                "queue_size": inst.queue_size if inst.kind == "active" else None,
+                "rate_hz": rg.rate_hz if rg else None, "is_rate_group": rg is not None,
+                "driven_by": driven_by.get(inst.name, []),
+            })
+        # Highest priority first; unknown priorities last, then by name.
+        tasks.sort(key=lambda t: (t["priority"] is None, (t["priority"] or 0) * (1 if inverted else -1), t["name"]))
+        self.r.tasks = tasks
+        self.r.lower_priority_is_higher = inverted
 
     # ------------------------------------------------------------------ other memory
     def misc_memory(self) -> None:

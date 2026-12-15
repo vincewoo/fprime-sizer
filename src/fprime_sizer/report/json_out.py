@@ -62,6 +62,8 @@ def to_dict(result: Result) -> dict[str, Any]:
         "pools": [asdict(p) for p in dep.pools],
         "comqueues": [asdict(c) for c in dep.comqueues],
         "rate_groups": [asdict(r) for r in dep.rate_groups],
+        "tasks": result.tasks,
+        "lower_priority_is_higher": result.lower_priority_is_higher,
         "constants": dep.constants,
         "config": dep.config,
         "config_sources": dep.config_sources,
