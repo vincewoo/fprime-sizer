@@ -26,7 +26,6 @@ h1 { font-size: 20px; margin: 0; } h2 { font-size: 16px; margin: 0 0 4px; } h3 {
 .tabs { display: flex; gap: 2px; padding: 0 16px; background: var(--surface-1); border-bottom: 1px solid var(--border); }
 .tabs span { padding: 9px 12px; color: var(--text-secondary); border-bottom: 2px solid transparent; }
 .tabs span.on { color: var(--text-primary); border-color: var(--series-1); font-weight: 600; }
-.tabs span.new::after { content: "new"; font-size: 10px; margin-left: 4px; padding: 0 4px; border-radius: 4px; background: var(--series-1); color: #fff; vertical-align: 2px; }
 .btn { background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; padding: 3px 9px; font: inherit; font-size: 12.5px; cursor: pointer; color: inherit; }
 .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; flex: none; }
 .err { background: var(--status-critical); } .warn { background: var(--status-warning); } .ok { background: var(--status-good); } .info { background: var(--series-1); }
@@ -107,7 +106,7 @@ td.num, th.num { text-align: right; }
 </head>
 <body class="viz-root">
 <header class="top"><h1>F´ sizing report: Ref</h1><div class="small">45 instances · 341 connections · margin ×1.25 · <b>design mockup of the Paths tab, not a generated report</b></div></header>
-<nav class="tabs"><span>Overview</span><span>Topology</span><span class="on new">Paths</span><span>Queues</span><span>Buffer pools</span><span>ComQueue</span><span>Rate groups</span><span>Static resources</span><span>Config &amp; tables</span></nav>
+<nav class="tabs"><span>Overview</span><span>Topology</span><span class="on">Paths</span><span>Queues</span><span>Buffer pools</span><span>ComQueue</span><span>Rate groups</span><span>Static resources</span><span>Config &amp; tables</span></nav>
 
 <div class="layout">
   <!-- ======================================================= path catalogue -->
