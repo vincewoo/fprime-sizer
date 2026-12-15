@@ -6,7 +6,7 @@ import json
 from dataclasses import asdict
 from typing import Any
 
-from .. import __version__
+from .. import __version__, knowledge
 from ..analysis import Result, memory_summary
 
 
@@ -63,6 +63,8 @@ def to_dict(result: Result) -> dict[str, Any]:
         "comqueues": [asdict(c) for c in dep.comqueues],
         "rate_groups": [asdict(r) for r in dep.rate_groups],
         "tasks": result.tasks,
+        "paths": result.paths,
+        "data_flows": knowledge.DATA_FLOWS,  # for the report's own wiring traces
         "lower_priority_is_higher": result.lower_priority_is_higher,
         "constants": dep.constants,
         "config": dep.config,

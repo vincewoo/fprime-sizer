@@ -13,7 +13,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
-from . import knowledge
+from . import knowledge, paths
 from .hints import Options
 from .model import Deployment, Finding, Instance, SizingItem
 from .telemetry import Telemetry
@@ -75,6 +75,7 @@ class Result:
     comparison: Optional[Any] = None  # baseline.Comparison when run with --baseline
     tasks: list[dict[str, Any]] = field(default_factory=list)  # every thread, highest priority first
     lower_priority_is_higher: bool = False
+    paths: list[dict[str, Any]] = field(default_factory=list)  # routes shown in the report's Paths tab (see paths.py)
 
     def counts(self) -> dict[str, int]:
         c = {"error": 0, "warning": 0, "info": 0}
@@ -131,6 +132,7 @@ class _Analyzer:
         self.misc_memory()
         order = {"error": 0, "warning": 1, "info": 2}
         self.r.findings.sort(key=lambda f: (order.get(f.severity, 3), f.category, f.target, f.rule))
+        self.r.paths = paths.build(self)  # after sorting: paths refer to findings by index
         return self.r
 
     # ------------------------------------------------------------------ queues
@@ -363,26 +365,31 @@ class _Analyzer:
                 if _forward(nc) and nc.dst not in visited and nc.dst != pool:
                     frontier.append((nc, depth + 1))
 
+    def held_at(self, c, node: Instance) -> list[tuple[int, str]]:
+        """Buffers that ``node`` can hold after receiving one on connection ``c``: (count, what) for each store."""
+        out = []
+        if c.dst_kind == "async" and node.queue_size:
+            out.append((node.queue_size, "queue"))
+        if node.component == "Svc.BufferAccumulator":
+            n = node.settings.get("resolved_args", {})
+            for args in node.settings.get("calls", {}).get("allocateQueue", []):
+                if len(args) > 2 and args[2] in n:
+                    out.append((n[args[2]], "accumulate queue"))
+        if node.component == "Svc.ComQueue" and c.dst_port == "bufferQueueIn":
+            for cq in self.dep.comqueues:
+                if cq.instance == node.name:
+                    for e in cq.entries:
+                        if e.port == "bufferQueueIn" and e.port_index == (c.dst_index or 0) and e.depth:
+                            out.append((e.depth, "buffer queue"))
+        return out
+
     def buffers_held(self, allocator: str, pool: str) -> tuple[int, list[str]]:
         """Upper bound of buffers from one allocator in flight at once (queues along its path)."""
         held, path = 1, [f"{allocator.split('.')[-1]} 1"]
         for c, node in self.buffer_path(allocator, pool):
-            if c.dst_kind == "async" and node.queue_size:
-                held += node.queue_size
-                path.append(f"{node.short} queue {node.queue_size}")
-            if node.component == "Svc.BufferAccumulator":
-                n = node.settings.get("resolved_args", {})
-                for args in node.settings.get("calls", {}).get("allocateQueue", []):
-                    if len(args) > 2 and args[2] in n:
-                        held += n[args[2]]
-                        path.append(f"{node.short} accumulate queue {n[args[2]]}")
-            if node.component == "Svc.ComQueue" and c.dst_port == "bufferQueueIn":
-                for cq in self.dep.comqueues:
-                    if cq.instance == node.name:
-                        for e in cq.entries:
-                            if e.port == "bufferQueueIn" and e.port_index == (c.dst_index or 0) and e.depth:
-                                held += e.depth
-                                path.append(f"{node.short} buffer queue {e.depth}")
+            for n, what in self.held_at(c, node):
+                held += n
+                path.append(f"{node.short} {what} {n}")
         return held, path
 
     def _receive_chain(self, hub: str) -> Optional[tuple[str, int, bool, list[str]]]:
@@ -510,11 +517,11 @@ class _Analyzer:
                         self.find("B003", "info", "buffer", pool.instance, "Client may exhaust the pool (worst case)",
                                   f"{a} can hold up to ~{held[a][0]} buffers in flight ({', '.join(held[a][1])}) and {pool.instance} "
                                   f"has {total_bufs}. This bound assumes every queue on the path fills with these buffers.",
-                                  current=total_bufs, suggested=nice(held[a][0] * self.opts.margin), unit="buffers")
+                                  current=total_bufs, suggested=nice(held[a][0] * self.opts.margin), unit="buffers", scope=[a])
                     self.find("B005", "info", "buffer", pool.instance, "Allocation size unknown",
                               f"{a} allocates from {pool.instance} but its request size is not modelled ({why}). "
                               f"The largest bin ({max(known) if known else '?'} B) caps the size it can get.",
-                              hint=alloc_hint(a, max(known) if known else None))
+                              hint=alloc_hint(a, max(known) if known else None), scope=[a])
                     continue
                 fits = sum(b.count or 0 for b in bins if b.size is not None and b.size >= req)
                 if fits == 0:
@@ -524,7 +531,7 @@ class _Analyzer:
                               f"{a} can hold up to ~{held[a][0]} buffers in flight ({', '.join(held[a][1])}) but only {fits} "
                               f"buffers ≥ {req} B exist in {pool.instance}.",
                               current=fits, suggested=nice(held[a][0] * self.opts.margin), unit="buffers",
-                              rationale="Worst-case: every queue on the buffer's path is full of this client's buffers.")
+                              rationale="Worst-case: every queue on the buffer's path is full of this client's buffers.", scope=[a])
             if too_big:
                 biggest = max(r for _, r, _ in too_big)
                 who = ", ".join(f"{a} ({r} B)" for a, r, _ in too_big)
@@ -532,7 +539,7 @@ class _Analyzer:
                           f"The largest bin in {pool.instance} is {max(known) if known else 0} B but {who} request more: "
                           f"these allocations will fail (NoBuffs).",
                           current=max(known) if known else 0, suggested=round_bytes(biggest), unit="B",
-                          rationale="; ".join(f"{a.split('.')[-1]}: {w}" for a, _, w in too_big))
+                          rationale="; ".join(f"{a.split('.')[-1]}: {w}" for a, _, w in too_big), scope=[a for a, _, _ in too_big])
             # Telemetry
             tel_hi = tel_no = tel_empty = None
             if self.tel:
@@ -620,16 +627,17 @@ class _Analyzer:
             managed = (self.tel.get(cq.instance, "comManagedDropped"), self.tel.get(cq.instance, "buffManagedDropped")) if self.tel else (None, None)
             for e in cq.entries:
                 label = f"{cq.instance} {e.port}[{e.port_index}]"
+                entry = [f"{e.port}[{e.port_index}]"]
                 srcs = ", ".join(s.split(".")[-1] for s in e.sources) or "unconnected"
                 is_buf = e.port == "bufferQueueIn"
                 entry_size = FW_BUFFER_SIZE if is_buf else com + COM_ENTRY_OVERHEAD
                 if e.sources and not e.depth:
                     self.find("C002", "error", "comqueue", cq.instance, "Connected ComQueue port has no depth",
                               f"{label} (from {srcs}) has depth {e.depth or 0} in the QueueConfigurationTable; everything sent to it is dropped.",
-                              current=e.depth or 0)
+                              current=e.depth or 0, scope=entry)
                 if not e.sources and e.depth:
                     self.find("C003", "info", "comqueue", cq.instance, "Depth configured for an unconnected port",
-                              f"{label} has depth {e.depth} but nothing is connected; it reserves ~{_kb(e.depth * entry_size)}.")
+                              f"{label} has depth {e.depth} but nothing is connected; it reserves ~{_kb(e.depth * entry_size)}.", scope=entry)
                 burst, why = (0, "unconnected")
                 for s in e.sources:
                     b, w = self.com_source_burst(s) if not is_buf else (1, "one file packet in flight (FileDownlink waits for return)")
@@ -660,20 +668,20 @@ class _Analyzer:
                     self.find("C001", "warning", "comqueue", cq.instance, "ComQueue entry shallower than expected burst",
                               f"{label} (from {srcs}) has depth {e.depth}; expected backlog is ~{needed:g}.",
                               current=e.depth, suggested=sugg, unit="entries", rationale=basis,
-                              evidence="telemetry" if observed is not None and observed >= (static_need or 0) else "static")
+                              evidence="telemetry" if observed is not None and observed >= (static_need or 0) else "static", scope=entry)
                 elif status == "high":
                     self.find("C004", "info", "comqueue", cq.instance, "ComQueue entry much deeper than needed",
                               f"{label} (from {srcs}) has depth {e.depth} × ~{entry_size} B; ~{needed:g} expected. "
                               f"Depth {sugg} would save ~{_kb((e.depth - sugg) * entry_size)}.",
-                              current=e.depth, suggested=sugg, unit="entries", rationale=basis)
+                              current=e.depth, suggested=sugg, unit="entries", rationale=basis, scope=entry)
                 if observed is not None and e.depth and observed >= 0.9 * e.depth:
                     self.find("C005", "warning", "comqueue", cq.instance, "ComQueue entry nearly full in telemetry",
-                              f"{label} reached depth {observed} of {e.depth}.", current=e.depth, suggested=sugg, evidence="telemetry")
+                              f"{label} reached depth {observed} of {e.depth}.", current=e.depth, suggested=sugg, evidence="telemetry", scope=entry)
                 drops = managed[1 if is_buf else 0]
                 if drops is not None and isinstance(drops.max, list) and e.port_index < len(drops.max) and drops.max[e.port_index]:
                     self.find("C006", "error", "comqueue", cq.instance, "ComQueue entry overflowed",
                               f"{label} dropped {drops.max[e.port_index]} item(s) (telemetry {'buff' if is_buf else 'com'}ManagedDropped).",
-                              current=e.depth, suggested=sugg, evidence="telemetry")
+                              current=e.depth, suggested=sugg, evidence="telemetry", scope=entry)
 
     # ------------------------------------------------------------------ tables
     def table(self, key: str, needed: int, what: str, owner_present: bool, low_sev: str, rule: str, oversize_rule: Optional[str] = None,

@@ -13,7 +13,8 @@ It suggests a size for each setting and estimates the deployment's RAM. It can a
 GDS log (high-water marks, drops, cycle slips) to confirm or tighten those suggestions.
 
 Output formats: a terminal summary, JSON (for CI), and a self-contained, offline **interactive HTML report**. The report has a
-topology graph, queue, buffer-pool, ComQueue and rate-group views, a memory breakdown and all findings.
+topology graph, a Paths view that lays out one uplink, downlink, buffer, message or rate group route at a time (or a wiring trace from any instance), queue, buffer-pool, ComQueue and
+rate-group views, a memory breakdown and all findings.
 
 **[User guide and live demo reports](https://vincewoo.github.io/fprime-sizer/)** (GitHub Pages).
 

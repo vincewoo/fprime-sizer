@@ -176,10 +176,123 @@ tr.flash td { background: var(--surface-2); }
 .panel table.t { font-size: 12px; }
 .small { font-size: 12px; color: var(--text-secondary); }
 
+/* paths */
+.paths-layout { display: grid; grid-template-columns: 270px minmax(0, 1fr); gap: 16px; align-items: start; }
+.paths-layout > .card { margin-bottom: 0; }
+.paths-rail input[type=search] { width: 100%; background: var(--surface-1); color: var(--text-primary); border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; font: inherit; font-size: 13px; margin-bottom: 6px; }
+.paths-rail h3 { margin: 14px 0 4px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--text-secondary); font-weight: 600; }
+.p-item { all: unset; box-sizing: border-box; display: flex; gap: 8px; align-items: baseline; width: 100%; padding: 6px 8px; border-radius: 6px; cursor: pointer; }
+.p-item:hover { background: var(--surface-2); }
+.p-item:focus-visible { outline: 2px solid var(--series-1); }
+.p-item[aria-current="true"] { background: var(--node-active); box-shadow: inset 0 0 0 1px var(--series-1); }
+.p-item .sev-dot { transform: translateY(1px); }
+.p-item .n { font-size: 13px; overflow-wrap: anywhere; }
+.p-item .s { font-size: 11.5px; color: var(--text-secondary); }
+.p-head { display: flex; justify-content: space-between; gap: 16px; align-items: start; flex-wrap: wrap; }
+.p-head h2 { margin-bottom: 2px; }
+.lane-wrap { overflow-x: auto; padding: 4px 2px 8px; margin-top: 12px; }
+.lane { display: grid; row-gap: 6px; min-width: max-content; }
+.lane .offin, .lane .offout { display: flex; flex-direction: column; gap: 3px; min-height: 20px; min-width: 0; }
+.lane .offin { grid-row: var(--r-in, 1); justify-content: flex-end; }
+.lane .offout { grid-row: var(--r-out, 3); justify-content: flex-start; }
+.p-chip { all: unset; box-sizing: border-box; font-size: 11.5px; border: 1px dashed var(--neutral-edge); border-radius: 999px; padding: 1px 8px; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; background: var(--surface-1); }
+.p-chip b { color: var(--text-primary); font-weight: 500; }
+button.p-chip { cursor: pointer; border-style: solid; border-color: var(--series-1); color: var(--text-primary); }
+button.p-chip:hover { background: var(--node-active); }
+button.p-chip:focus-visible { outline: 2px solid var(--series-1); }
+.stage { grid-row: var(--r-stage, 2); border: 1.5px solid var(--neutral-edge); border-radius: 9px; background: var(--node-passive); padding: 8px 10px; min-width: 0; font-size: 12px; }
+.stage.active { background: var(--node-active); border-color: var(--series-1); }
+.stage.queued { background: var(--node-queued); border-color: var(--series-3); }
+.stage.sev-warning { border-color: var(--status-warning); border-width: 3px; }
+.stage.sev-error { border-color: var(--status-critical); border-width: 3px; }
+.stage .nm { all: unset; cursor: pointer; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-weight: 600; font-size: 13px; overflow-wrap: anywhere; }
+.stage .nm:hover { text-decoration: underline; }
+.stage .nm:focus-visible { outline: 2px solid var(--series-1); }
+.stage .ty { color: var(--text-secondary); font-size: 11.5px; margin-bottom: 5px; overflow-wrap: anywhere; }
+.stage .num-badge { float: right; color: var(--text-secondary); font-size: 11px; }
+.stage .kv { margin: 4px 0; gap: 1px 8px; }
+.stage .kv div { overflow-wrap: anywhere; }
+.stage .ubar { width: 100%; margin: 3px 0 1px; }
+.stage .flag { display: flex; gap: 5px; align-items: baseline; margin-top: 4px; font-size: 11.5px; }
+.stage .flag .sev-dot { transform: translateY(1px); }
+.p-link { grid-row: var(--r-stage, 2); display: flex; flex-direction: column; justify-content: center; text-align: center; padding: 0 6px; font-size: 11px; min-width: 0; }
+.p-link .ports { overflow-wrap: anywhere; line-height: 1.25; }
+.p-link .arrow { height: 0; border-top: 2px solid var(--neutral-edge); position: relative; margin: 5px 6px 4px 0; }
+.p-link .arrow::after { content: ""; position: absolute; right: -8px; top: -6px; border: 5px solid transparent; border-left: 8px solid var(--neutral-edge); }
+.p-link.async .arrow { border-top: 3px solid var(--series-1); }
+.p-link.async .arrow::after { border-left-color: var(--series-1); top: -6.5px; }
+.p-link .kind { color: var(--text-secondary); }
+.full { display: inline-block; margin-top: 3px; padding: 0 5px; border-radius: 4px; font-size: 10.5px; border: 1px solid var(--border); background: var(--surface-2); }
+.full.assert { background: var(--status-critical); border-color: var(--status-critical); color: #fff; }
+.p-legend { display: flex; flex-wrap: wrap; gap: 14px; color: var(--text-secondary); font-size: 12px; margin-top: 8px; align-items: center; }
+.p-legend .line { width: 20px; height: 0; border-top-width: 2px; border-top-style: solid; display: inline-block; vertical-align: middle; margin-right: 4px; }
+.p-tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 13px; }
+.p-tools label { display: inline-flex; gap: 5px; align-items: center; }
+.p-track { height: 20px; border-radius: 10px; padding: 2px 10px; font-size: 11px; line-height: 16px; white-space: nowrap; overflow: clip; text-overflow: ellipsis; align-self: end; }
+/* Labels of long bars and return lines stay in view while the lane scrolls (overflow: clip keeps the lane the scroller). */
+.p-track > span, .p-ret > span { position: sticky; left: 18px; }
+.p-track.pool { background: var(--series-2); color: #fff; }
+.p-track.own { background: var(--surface-2); color: var(--text-secondary); box-shadow: inset 0 0 0 1px var(--neutral-edge); }
+.p-track.lg { display: inline-block; height: auto; padding: 0 8px; line-height: 16px; vertical-align: middle; }
+.p-ret { align-self: start; position: relative; height: 22px; margin-top: 8px; border-top: 2px dashed var(--series-2); font-size: 11px; color: var(--text-secondary); text-align: center; white-space: nowrap; overflow: clip; text-overflow: ellipsis; padding: 3px 6px 0 14px; min-width: 0; text-align: left; }
+.p-ret.own { border-top-color: var(--neutral-edge); }
+.p-ret.broken { border-top-color: var(--status-critical); color: var(--status-critical); }
+.p-ret::before { content: ""; position: absolute; left: 0; top: -7px; border: 5px solid transparent; border-right: 8px solid var(--series-2); border-left: 0; }
+.p-ret.own::before { border-right-color: var(--neutral-edge); }
+.p-ret.broken::before { border-right-color: var(--status-critical); }
+.p-ret b { color: var(--text-primary); font-weight: 500; }
+.p-budgets { display: grid; gap: 8px; margin-top: 12px; }
+.p-budget { display: grid; grid-template-columns: 200px minmax(0, 1fr) 230px; gap: 12px; align-items: center; }
+.p-budget .fg { color: var(--text-primary); }
+.p-budget .bar { position: relative; height: 20px; background: var(--surface-2); border-radius: 4px; display: flex; }
+.p-budget .seg { height: 100%; min-width: 3px; color: #fff; font-size: 11px; line-height: 20px; padding-left: 4px; white-space: nowrap; overflow: hidden; border-right: 2px solid var(--surface-1); }
+.p-budget .seg:first-child { border-radius: 4px 0 0 4px; }
+.p-budget .seg.other { background: repeating-linear-gradient(45deg, var(--neutral-edge) 0 4px, var(--surface-2) 4px 8px); color: var(--text-primary); }
+.p-budget .cap { position: absolute; top: -4px; bottom: -4px; width: 0; border-left: 2px solid var(--text-primary); }
+.p-panel-stages { padding-left: 22px; margin: 8px 0 12px; }
+.p-panel-stages li { margin: 2px 0; }
+.linkish { all: unset; cursor: pointer; color: var(--series-1); overflow-wrap: anywhere; }
+.linkish:hover { text-decoration: underline; }
+.linkish:focus-visible { outline: 2px solid var(--series-1); }
+.p-below { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; margin-top: 16px; }
+.p-below h3 { margin-top: 0; }
+.p-fstages { margin: 8px 0 -6px; }
+.p-links { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+.p-links .btn { text-align: left; }
+.p-trace { margin-bottom: 10px; border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; font-size: 13px; }
+.p-trace summary { cursor: pointer; font-weight: 600; }
+.p-trace-form { display: grid; gap: 6px; margin-top: 6px; }
+.p-trace-form input:not([type]), .p-trace-form select { width: 100%; box-sizing: border-box; background: var(--surface-1); color: var(--text-primary); border: 1px solid var(--border); border-radius: 6px; padding: 4px 6px; font: inherit; }
+.t-kinds { display: flex; gap: 10px; flex-wrap: wrap; }
+.t-kinds label { display: inline-flex; gap: 4px; align-items: center; }
+.p-trace-here { margin-top: 8px; }
+.p-chip.p-hidden { display: none; }
+.p-ret.loop { border-top-color: var(--series-3); }
+.p-ret.loop::before { border-right-color: var(--series-3); }
+.p-narrow { display: none; }
+.p-table { overflow-x: auto; }
+.stage.flash { outline: 3px solid transparent; outline-offset: 2px; animation: flash 2s ease-out; }
+
 @media (max-width: 900px) {
   .graph-wrap { grid-template-columns: 1fr; grid-template-rows: auto 60vh auto; height: auto; }
   .graph-tools { grid-column: 1; }
   .panel { border-left: none; border-top: 1px solid var(--border); }
   .finding { grid-template-columns: 1fr; }
   .finding .cs { text-align: left; }
+  .paths-layout { grid-template-columns: 1fr; }
+  #p-list { max-height: 260px; overflow-y: auto; }
+  .p-budget { grid-template-columns: 1fr; }
+  /* The lane runs top to bottom: the DOM is already in flow order (link, inputs, stage, outputs). */
+  .lane { display: flex; flex-direction: column; min-width: 0; row-gap: 4px; }
+  .lane-wrap { overflow-x: visible; }
+  .lane .p-track, .lane .p-ret:not(.loop) { display: none; }
+  .lane .p-ret.loop { margin-top: 2px; }
+  .lane .offin, .lane .offout { min-height: 0; }
+  .p-link { flex-direction: row; align-items: center; justify-content: flex-start; gap: 10px; text-align: left; padding: 4px 0 4px 18px; }
+  .p-link .arrow { order: -1; width: 0; height: 26px; border-top: none; border-left: 2px solid var(--neutral-edge); margin: 0 4px 8px; }
+  .p-link .arrow::after { right: auto; left: -6px; top: auto; bottom: -8px; border: 5px solid transparent; border-top: 8px solid var(--neutral-edge); border-bottom: 0; }
+  .p-link.async .arrow { border-top: none; border-left: 3px solid var(--series-1); }
+  .p-link.async .arrow::after { border-left-color: transparent; border-top-color: var(--series-1); top: auto; left: -6.5px; }
+  .p-narrow { display: block; }
+  .p-legend .line { display: none; }
 }

@@ -29,6 +29,23 @@
 
   const findingsFor = (target) => D.findings.filter((f) => f.target === target);
   const instByName = Object.fromEntries(D.instances.map((i) => [i.name, i]));
+  // Paths (one route of a buffer or link message at a time): lookups shared by the tabs that link to them.
+  const P = D.paths || [];
+  const pathById = Object.fromEntries(P.map((p) => [p.id, p]));
+  const pathsOfFinding = {};
+  for (const p of P) for (const x of p.findings) (pathsOfFinding[x.i] = pathsOfFinding[x.i] || []).push(p);
+  const pathsThrough = (name) => P.filter((p) => p.stages.some((s) => s.instance === name));
+  const byWorst = (list) => list.slice().sort((a, b) => b.worst - a.worst || b.findings.length - a.findings.length);
+  const rankDot = (r) => `<span class="sev-dot" style="background:var(${["--status-good", "--series-1", "--status-warning", "--status-critical"][r] || "--status-good"})"></span>`;
+  // One button per path, or (compact) one button opening the worst path with the list filtered to `filter`.
+  function pathLinks(list, compact, filter) {
+    if (!list.length) return compact ? "–" : "";
+    if (compact) {
+      const best = byWorst(list)[0];
+      return `<button class="btn btn-xs p-open" data-path="${esc(best.id)}"${filter ? ` data-filter="${esc(filter)}"` : ""} title="${esc(list.map((p) => p.title).join("\n"))}">${rankDot(best.worst)} ${list.length} path${list.length === 1 ? "" : "s"}</button>`;
+    }
+    return list.map((p) => `<button class="btn btn-xs p-open" data-path="${esc(p.id)}" title="Open this path in the Paths tab">${rankDot(p.worst)} ${esc(p.title)}</button>`).join("");
+  }
   // Queues that pass the burst model but can still overflow (buffer pools, link fan-out) show as at risk.
   const QUEUE_RISK_RULES = new Set(["Q005", "Q006"]);
   for (const i of D.items) {
@@ -90,6 +107,7 @@
     $$("#tabs button").forEach((x) => x.setAttribute("aria-selected", x.dataset.tab === name ? "true" : "false"));
     $$(".tab").forEach((t) => t.classList.toggle("active", t.id === "tab-" + name));
     if (name === "graph") { if (!graphReady) { initGraph(); graphReady = true; } else cy.resize(); }
+    if (name === "paths" && updateHash && currentPath && history.replaceState) history.replaceState(null, "", "#paths/" + encodeURIComponent(currentPath));
   }
 
   // ---------------------------------------------------------------- profile
@@ -181,7 +199,7 @@
     const tip = was ? "Baseline: " + was.fields.map((k) => `${k} ${was.before[k] ?? "–"}`).join(", ") : "Not in the baseline";
     return `<span class="chg ${c.cls}" title="${esc(tip)}">${c.label}</span>`;
   }
-  function findingHTML(f, i) {
+  function findingHTML(f, i, opts) {
     const was = CMP && i != null ? CMP.changed[String(i)] : null;
     const before = was && (was.fields.includes("current") || was.fields.includes("suggested"))
       ? `<div class="small was">was ${fmt(was.before.current)} → ${fmt(was.before.suggested)}</div>` : "";
@@ -189,13 +207,15 @@
       ? `<div class="cs">${fmt(f.current)} <span class="arrow">→</span> <b>${fmt(f.suggested)}</b> ${esc(f.unit || "")}${before}</div>` : "<div></div>";
     const go = i != null ? ` clickable" data-fi="${i}" title="Open ${esc(f.target)} in the ${esc(TAB_LABEL[findingTab(f)] || "report")} tab` : "";
     return `<div class="finding${go}"><div>${sevBadge(f.severity)}${changeBadge(i)}<div class="meta">${esc(f.rule)} · ${esc(f.category)}${f.evidence !== "static" ? " · " + esc(f.evidence) : ""}</div></div>
-      <div><div class="ttl">${esc(f.title)} <span class="meta mono">${esc(f.target)}</span></div><div class="msg">${esc(f.message)}</div>${f.rationale ? `<div class="why">${esc(f.rationale)}</div>` : ""}${hintHTML(f)}</div>${cs}</div>`;
+      <div><div class="ttl">${esc(f.title)} <span class="meta mono">${esc(f.target)}</span></div><div class="msg">${esc(f.message)}</div>${f.rationale ? `<div class="why">${esc(f.rationale)}</div>` : ""}${hintHTML(f, (opts || {}).noPath ? null : i)}</div>${cs}</div>`;
   }
   // Hints-file snippet: copy it to answer (e.g. [alloc]) or accept ([ignore]) the finding.
-  function hintHTML(f) {
-    if (!f.hint) return "";
+  function hintHTML(f, i) {
+    const ps = i != null ? pathsOfFinding[i] : null;
+    const path = ps ? `<button class="btn btn-xs p-open" data-path="${esc(byWorst(ps)[0].id)}" title="Lay out the path this finding is on${ps.length > 1 ? ` (one of ${ps.length})` : ""}">↦ Show path</button>` : "";
+    if (!f.hint) return path ? `<div class="hint-row">${path}</div>` : "";
     const kind = f.hint.startsWith("[ignore]") ? "Copy ignore hint" : "Copy hint";
-    return `<div class="hint-row"><button class="btn btn-xs copy-hint" data-hint="${esc(f.hint)}" title="Copy a hints-file entry for this finding">⧉ ${kind}</button>
+    return `<div class="hint-row">${path}<button class="btn btn-xs copy-hint" data-hint="${esc(f.hint)}" title="Copy a hints-file entry for this finding">⧉ ${kind}</button>
       <details class="hint-show"><summary>show</summary><pre class="mono">${esc(f.hint)}</pre></details></div>`;
   }
   async function copyHint(btn) {
@@ -307,8 +327,8 @@
   const queues = D.items.filter((i) => i.category === "queue").sort((a, b) => statusOrder[a.status] - statusOrder[b.status] || a.target.localeCompare(b.target));
   $("#queues-body").innerHTML = itemTable(queues, {
     first: "Instance", click: true, labelFn: (i) => i.target,
-    extraHead: "<th>Kind</th><th class=\"num\">Msg size</th>",
-    extraCell: (i) => `<td>${esc(i.extra.kind)}</td><td class="num">${fmtB(i.extra.msg_size)}</td>`,
+    extraHead: "<th>Kind</th><th class=\"num\">Msg size</th>" + (P.length ? "<th>Paths</th>" : ""),
+    extraCell: (i) => `<td>${esc(i.extra.kind)}</td><td class="num">${fmtB(i.extra.msg_size)}</td>` + (P.length ? `<td>${pathLinks(pathsThrough(i.target), true, short(i.target))}</td>` : ""),
   });
   wireClicks($("#queues-body"));
 
@@ -326,7 +346,7 @@
           <td><span class="ubar" style="width:160px"><span class="fill" style="width:${100 * (b.size || 0) / maxSize}%"></span>${reqs.filter(([, r]) => r.size).map(([a, r]) => `<span class="tick" title="${esc(short(a))}: ${r.size} B" style="left:calc(${100 * r.size / maxSize}% - 1px)"></span>`).join("")}</span></td>
           <td class="basis">${users.length ? "fits " + esc(users.join(", ")) : "no modelled client"}</td><td class="small mono">${esc(b.size_expr)} × ${esc(b.count_expr)}</td></tr>`;
       }).join("");
-      const reqRows = reqs.map(([a, r]) => `<tr class="clickable" data-inst="${esc(a)}"><td class="mono">${esc(a)}</td><td class="num">${r.size != null ? fmt(r.size) + " B" : "unknown"}</td><td class="num">${fmt(r.held)}</td><td class="basis">${esc(r.basis)}<div class="small">in flight: ${esc((r.path || []).join(" + "))}</div></td></tr>`).join("");
+      const reqRows = reqs.map(([a, r]) => `<tr class="clickable" data-inst="${esc(a)}"><td class="mono">${esc(a)}</td><td class="num">${r.size != null ? fmt(r.size) + " B" : "unknown"}</td><td class="num">${fmt(r.held)}</td><td class="basis">${esc(r.basis)}<div class="small">in flight: ${esc((r.path || []).join(" + "))}</div></td><td>${pathLinks(P.filter((x) => x.kind === "buffer" && x.subject === p.target && x.stages[0].instance === a)) || "–"}</td></tr>`).join("");
       const fs = findingsFor(p.target);
       return `<div class="card" data-inst="${esc(p.target)}"><h2 class="mono">${esc(p.target)}</h2>
         <div class="kv"><div>Buffers</div><div>${fmt(p.current)} total · ${fmtB(p.memory_current)}</div>
@@ -335,7 +355,7 @@
         <div>Returned by</div><div class="mono">${esc((p.extra.returners || []).join(", ") || "–")}</div></div>
         <h3>Bins</h3><p class="hint">Bar = bin size; ticks = largest request of each client. BufferManager gives out the first free buffer that fits, scanning bins in order.</p>
         <table class="t"><thead><tr><th class="num">#</th><th class="num">Size</th><th class="num">Count</th><th class="num">Memory</th><th>Size vs requests</th><th>Used by</th><th>Configured as</th></tr></thead><tbody>${binRows}</tbody></table>
-        <h3>Clients (allocators)</h3><table class="t"><thead><tr><th>Instance</th><th class="num">Largest request</th><th class="num">Max in flight</th><th>Basis</th></tr></thead><tbody>${reqRows || '<tr><td colspan="4" class="hint">No allocators connected.</td></tr>'}</tbody></table>
+        <h3>Clients (allocators)</h3><table class="t"><thead><tr><th>Instance</th><th class="num">Largest request</th><th class="num">Max in flight</th><th>Basis</th><th>Paths</th></tr></thead><tbody>${reqRows || '<tr><td colspan="5" class="hint">No allocators connected.</td></tr>'}</tbody></table>
         ${fs.length ? "<h3>Findings</h3>" + fs.map((f) => findingHTML(f)).join("") : ""}</div>`;
     }).join("");
     wireClicks($("#buffers-body"));
@@ -345,8 +365,9 @@
   (function comq() {
     const items = D.items.filter((i) => i.category === "comqueue");
     $("#comqueue-body").innerHTML = itemTable(items, {
-      first: "Entry", extraHead: "<th>Sources</th><th class=\"num\">Priority</th><th class=\"num\">Entry size</th>",
-      extraCell: (i) => `<td class="mono">${esc((i.extra.sources || []).join(", ") || "–")}</td><td class="num">${fmt(i.extra.priority)}</td><td class="num">${fmtB(i.extra.entry_size)}</td>`,
+      first: "Entry", extraHead: "<th>Sources</th><th class=\"num\">Priority</th><th class=\"num\">Entry size</th>" + (P.length ? "<th>Paths</th>" : ""),
+      extraCell: (i) => `<td class="mono">${esc((i.extra.sources || []).join(", ") || "–")}</td><td class="num">${fmt(i.extra.priority)}</td><td class="num">${fmtB(i.extra.entry_size)}</td>`
+        + (P.length ? `<td>${pathLinks(P.filter((p) => p.kind === "downlink" && p.subject === i.target && i.label === `${p.subject} ${p.entry}`), true)}</td>` : ""),
     }) + D.comqueues.flatMap((c) => c.notes).map((n) => `<p class="hint">note: ${esc(n)}</p>`).join("");
   })();
 
@@ -481,6 +502,7 @@
   (function arrangeTabs() {
     const has = {
       queues: D.items.some((i) => i.category === "queue"),
+      paths: P.length > 0,
       buffers: D.pools.length > 0,
       comqueue: D.comqueues.length > 0 && D.comqueues.some((c) => c.entries.length),
       rategroups: D.rate_groups.length > 0,
@@ -715,6 +737,9 @@
     if (i.priority != null) h += `<div>Priority</div><div>${i.priority}${i.cpu != null ? ` · cpu ${i.cpu}` : ""}</div>`;
     h += `<div>Dictionary</div><div>${cnt(i)}</div></div>`;
     if (fs.length) h += `<h3>Findings</h3>` + fs.map((f) => `<div style="margin-bottom:8px">${sevBadge(f.severity)} <b>${esc(f.title)}</b><div>${esc(f.message)}</div>${f.suggested != null ? `<div>Suggested: <b>${fmt(f.suggested)}</b> ${esc(f.unit)}</div>` : ""}</div>`).join("");
+    const through = byWorst(pathsThrough(name));
+    if (through.length) h += `<h3>Paths through this instance (${through.length})</h3><div class="p-links">${pathLinks(through)}</div>`;
+    if (P.length) h += `<div class="p-trace-here small">Trace from here: <button class="btn btn-xs t-here" data-inst="${esc(name)}" data-dir="down">↓ downstream</button> <button class="btn btn-xs t-here" data-inst="${esc(name)}" data-dir="up">↑ upstream</button></div>`;
     if (model.length) {
       h += `<h3>Queue burst model</h3><table class="t"><thead><tr><th>Async input</th><th class="num">Burst</th><th>On full</th></tr></thead><tbody>` +
         model.map((m) => `<tr><td class="mono">${esc(m.port)}<div class="small">${esc(m.basis)}</div></td><td class="num">${m.burst}</td><td>${esc(m.queue_full)}</td></tr>`).join("") + `</tbody></table>`;
@@ -729,8 +754,412 @@
     $("#panel").innerHTML = h;
   }
 
+  // ---------------------------------------------------------------- paths tab
+  // One route at a time, left to right: a card per instance, an arrow per connection. Built in paths.py.
+  let currentPath = null;
+  function openPath(id, filter) {
+    selectTab("paths");
+    $("#p-filter").value = filter || "";  // a link from a queue lists only the paths through it
+    if (id && !pathById[id]) traceFromId(id);
+    showPath(pathById[id] ? id : currentPath);
+  }
+  // Buttons that open a path, wherever they are (findings, tables, the topology panel). Capture phase, so the
+  // row or finding they sit in does not also handle the click.
+  document.addEventListener("click", (ev) => {
+    const b = ev.target.closest(".p-open, .p-item, .p-branch");
+    if (!b) return;
+    ev.preventDefault(); ev.stopPropagation();
+    if (b.classList.contains("p-open")) openPath(b.dataset.path, b.dataset.filter);
+    else showPath(b.dataset.path);
+  }, true);
+
+  // Paths that share a root and stand as one entry in the list (a rate group and its members).
+  const byRoot = {};
+  for (const p of P) (byRoot[p.root] = byRoot[p.root] || []).push(p);
+  const family = (p) => (p.listed != null ? byRoot[p.root] : null) || [p];
+  function pathSummary(p, whole) {
+    const fam = whole ? family(p) : [p];
+    const n = new Set(fam.flatMap((q) => q.findings.map((x) => x.i))).size;
+    const queues = p.stages.filter((s) => (instByName[s.instance] || {}).queue_size != null).length;
+    const size = whole && p.members != null ? `${p.members} member${p.members === 1 ? "" : "s"}` : `${p.stages.length} stage${p.stages.length === 1 ? "" : "s"}`;
+    return [size, !whole || p.members == null ? (queues ? `${queues} queue${queues === 1 ? "" : "s"}` : "") : "",
+      p.loop ? "loops back" : "", n ? `${n} finding${n === 1 ? "" : "s"}` : "no findings"].filter(Boolean).join(" · ");
+  }
+  // New or Worse since the baseline (--baseline), for any finding on the path (or its family).
+  function pathChange(ps) {
+    if (!CMP) return "";
+    const st = new Set(ps.flatMap((p) => p.findings.map((x) => changeOf(x.i))));
+    const c = st.has("new") ? "new" : st.has("worse") ? "worse" : null;
+    return c ? ` <span class="chg ${CHANGE[c].cls}" title="A finding on this path is ${c === "new" ? "new since" : "worse than in"} the baseline">${CHANGE[c].label}</span>` : "";
+  }
+  let TRACE = [];  // the routes of the last "Trace your own", listed first
+  function drawPathList() {
+    const q = $("#p-filter").value.trim().toLowerCase();
+    const all = TRACE.concat(P);
+    const match = (p) => p.title.toLowerCase().includes(q) || p.group.toLowerCase().includes(q) || p.stages.some((s) => s.instance.toLowerCase().includes(q));
+    // Unfiltered, a family shows once; a filter searches every path.
+    const shown = all.filter((p) => q ? match(p) : p.listed !== false);
+    const cur = pathById[currentPath];
+    const entries = all.filter((p) => p.listed !== false).length;
+    $("#p-count").textContent = q ? `${shown.length} of ${all.length} paths` : `${entries} entr${entries === 1 ? "y" : "ies"}, worst first in each group`;
+    const groups = [...new Set(all.map((p) => p.group))];
+    $("#p-list").innerHTML = groups.map((g) => {
+      const ps = shown.filter((p) => p.group === g);
+      return ps.length ? `<h3>${esc(g)}</h3>` + ps.map((p) => {
+        const whole = !q && p.listed != null;
+        const fam = whole ? family(p) : [p];
+        const on = p.id === currentPath || (whole && cur && cur.root === p.root);
+        const worst = Math.max(...fam.map((x) => x.worst));
+        return `<button class="p-item" role="listitem" data-path="${esc(p.id)}"${on ? ' aria-current="true"' : ""} title="${esc(p.id)}">${rankDot(worst)}<span><span class="n">${esc(whole && p.label ? p.label : p.title)}</span>${pathChange(fam)}<br><span class="s">${esc(pathSummary(p, whole))}</span></span></button>`;
+      }).join("") : "";
+    }).join("") || `<p class="hint">No path matches.</p>`;
+  }
+
+  const RANK = { error: 3, warning: 2, info: 1 };
+  const findingsAt = (p, k) => p.findings.filter((x) => x.stages.includes(k)).map((x) => ({ ...D.findings[x.i], idx: x.i }));
+  const portName = (port, index) => esc(port) + (index != null ? `[${index}]` : "");
+  function comqueueItem(name, entry) {
+    const label = `${name} ${entry.port}[${entry.index}]`;
+    return D.items.find((i) => i.category === "comqueue" && i.target === name && i.label === label);
+  }
+  function stageHTML(p, s, k) {
+    const i = instByName[s.instance] || { name: s.instance, component: "?", kind: "" };
+    const fs = findingsAt(p, k);
+    const w = Math.max(0, ...fs.map((f) => RANK[f.severity] || 0));
+    let kv = "";
+    for (const a of s.allocates || []) kv += `<div>allocates</div><div>${a.size != null ? fmtB(a.size) : "? B"} from <span class="mono">${esc(short(a.pool))}</span></div>`;
+    if (s.rate_group) {
+      const r = s.rate_group;
+      kv += `<div>rate</div><div>${r.rate_hz ? `${fmt(r.rate_hz)} Hz${r.assumed ? " (assumed base rate)" : ""}` : "unknown"}${r.divider != null ? ` · ÷${r.divider}` : ""}</div>`;
+    }
+    if (s.member) kv += `<div>called</div><div>${s.member.order + 1}${["st", "nd", "rd"][s.member.order] || "th"} of ${s.member.of} each cycle</div>`;
+    if (s.holds) kv += `<div>holds</div><div>${s.holds.map((h) => h.what === "allocated" ? `${h.n} buffer` : `${h.n} in ${esc(h.what)}`).join(" + ")}</div>`;
+    if (s.entry) {
+      const ci = comqueueItem(i.name, s.entry);
+      kv += `<div>entry</div><div><span class="mono">${portName(s.entry.port, s.entry.index)}</span> · depth ${fmt(s.entry.depth)} · prio ${fmt(s.entry.priority)}${ci ? `<br>${ubar(ci.current, ci.needed, ci.suggested)}<br>${statusBadge(ci.status)} <span class="small">needs ${fmt(ci.needed)}</span>` : ""}</div>`;
+    }
+    if (i.queue_size != null) {
+      const q = queueItem[i.name];
+      kv += `<div>queue</div><div>${i.queue_size} × ${fmtB(i.msg_size)}${q ? `<br>${ubar(q.current, q.needed, q.suggested)}<br>${statusBadge(q.status)} <span class="small">needs ${fmt(q.needed)}${q.risk_suggested ? `, ${fmt(q.risk_suggested)} at risk` : ""}</span>` : ""}</div>`;
+    }
+    const flags = fs.map((f) => `<div class="flag">${rankDot(RANK[f.severity])}<span><b>${esc(f.rule)}</b> ${esc(f.title)}${changeBadge(f.idx)}</span></div>`).join("");
+    return `<div class="stage ${esc(i.kind)}${w === 3 ? " sev-error" : w === 2 ? " sev-warning" : ""}" data-stage="${k}" style="grid-column:${2 * k + 1}">
+      <span class="num-badge">${k + 1}</span><button class="nm" data-inst="${esc(i.name)}" title="${esc(i.name)}: show in the topology">${esc(short(i.name))}</button>
+      <div class="ty">${esc(i.component)}${i.kind ? " · " + esc(i.kind) : ""}${i.priority != null ? " · prio " + i.priority : ""}</div>
+      ${kv ? `<div class="kv">${kv}</div>` : ""}${flags}</div>`;
+  }
+  function linkHTML(c, k) {
+    const async = c.dst_kind === "async";
+    const full = async && c.queue_full ? `<div><span class="full${c.queue_full === "assert" ? " assert" : ""}" title="What happens when ${esc(short(c.dst))}'s queue is full">${esc(c.queue_full)} when full</span></div>` : "";
+    return `<div class="p-link${async ? " async" : ""}" style="grid-column:${2 * k}" title="${esc(c.port_type)}"><div class="ports mono">${portName(c.src_port, c.src_index)} → ${portName(c.dst_port, c.dst_index)}</div>
+      <div class="arrow"></div><div class="kind">${esc(c.dst_kind)}</div>${full}</div>`;
+  }
+  // Inputs and outputs of a stage that are not on the path, as chips (two, then a count). Data connections come
+  // first; buffer returns and pool allocations, which every buffer user has, go last.
+  const plumbing = (c) => /return|dealloc|allocate/i.test(c.src_port + " " + c.dst_port) || ["Fw.BufferGet"].includes(c.port_type)
+    || (instByName[c.src] || {}).component === "Svc.BufferManager" || (instByName[c.dst] || {}).component === "Svc.BufferManager";
+  function chips(list, dir) {
+    list = list.filter((c) => !plumbing(c)).concat(list.filter(plumbing));
+    const tip = (c) => dir === "in" ? `${c.src}.${c.src_port} → ${c.dst_port} (${c.dst_kind})` : `${c.src_port} → ${c.dst}.${c.dst_port} (${c.dst_kind})`;
+    const label = (c) => dir === "in" ? `+ <b>${esc(short(c.src))}</b>.${esc(c.src_port)}` : `+ ${esc(c.src_port)} → <b>${esc(short(c.dst))}</b>`;
+    return list.slice(0, 2).map((c) => `<span class="p-chip" title="${esc(tip(c))}">${label(c)}</span>`).join("")
+      + (list.length > 2 ? `<span class="p-chip" title="${esc(list.slice(2).map(tip).join("\n"))}">+ ${list.length - 2} more ${dir === "in" ? "inputs" : "outputs"}</span>` : "");
+  }
+  // Rows for spans [a, b] of stages, so that spans in one row don't touch: returns the row of each and the count.
+  function packRows(spans) {
+    const ends = [];
+    const rows = spans.map(([a, b]) => {
+      let r = ends.findIndex((e) => e < a);
+      if (r < 0) { r = ends.length; ends.push(0); }
+      ends[r] = b;
+      return r;
+    });
+    return [rows, ends.length];
+  }
+  const col = (a, b) => `${2 * a + 1} / ${2 * b + 2}`;  // grid columns covering stages a..b
+  function trackLabel(t) {
+    return t.pool ? `${short(t.owner)} allocates from ${short(t.pool)}${t.size != null ? " · " + fmtB(t.size) : ""}` : `${short(t.owner)}'s own buffer`;
+  }
+  function returnHTML(t, row) {
+    const r = t.return;
+    const hops = r.via.map((ci) => D.connections[ci]);
+    const text = hops.map((c) => `${c.src_port} → ${short(c.dst)}`).join(" · ");
+    const full = hops.map((c) => `${c.src}.${c.src_port} → ${c.dst}.${c.dst_port}`).join("\n");
+    const where = r.complete ? (t.pool ? `back to ${short(t.pool)}` : `back to ${short(t.owner)}`) : "";
+    const tip = `${trackLabel(t)}: returned from ${short(hops.length ? hops[0].src : t.owner)}\n${full}` + (r.complete ? "" : "\nNo return to the pool found after this: a possible leak, or a component whose C++ was not followed.");
+    const msg = r.complete ? `${esc(text)} <b>${esc(where)}</b>` : `${esc(text)}${text ? " · " : ""}<b>no return to ${esc(short(t.pool || t.owner))} found</b>`;
+    return `<div class="p-ret ${t.pool ? "pool" : "own"}${r.complete ? "" : " broken"}" style="grid-column:${col(t.from, r.start)};grid-row:${row}" title="${esc(tip)}"><span>${msg}</span></div>`;
+  }
+  function laneHTML(p) {
+    const n = p.stages.length;
+    const cols = n > 1 ? `repeat(${n - 1}, minmax(150px, 185px) 118px) minmax(150px, 185px)` : "minmax(150px, 185px)";
+    const tracks = showBuffers ? p.tracks : [];
+    const [trackRow, nt] = packRows(tracks.map((t) => [t.from, t.to]));
+    const [retRow, nr] = packRows(tracks.map((t) => [t.from, t.return.start]));
+    let h = `<div class="lane" style="grid-template-columns:${cols};--r-in:${nt + 1};--r-stage:${nt + 2};--r-out:${nt + 3}">`;
+    tracks.forEach((t, x) => {
+      h += `<div class="p-track ${t.pool ? "pool" : "own"}" style="grid-column:${col(t.from, t.to)};grid-row:${trackRow[x] + 1}" title="${esc(trackLabel(t))}: stages ${t.from + 1} to ${t.to + 1}"><span>${esc(trackLabel(t))}</span></div>`;
+      h += returnHTML(t, nt + 4 + retRow[x]);
+    });
+    p.stages.forEach((s, k) => {
+      const next = p.stages[k + 1];
+      const branches = p.branches.filter((b) => b.at === k);
+      const skip = new Set([next ? next.via : null, ...branches.map((b) => b.via), p.loop ? p.loop.via : null]);
+      const ins = D.connections.filter((c, ci) => c.dst === s.instance && !c.pattern && ci !== s.via);
+      const outs = D.connections.filter((c, ci) => c.src === s.instance && !c.pattern && !skip.has(ci));
+      if (s.via != null) h += linkHTML(D.connections[s.via], k);
+      h += `<div class="offin" style="grid-column:${2 * k + 1}">${chips(ins, "in")}</div>`;
+      h += stageHTML(p, s, k);
+      // Up to three branches, then one chip that shows the rest (a rate group can call a dozen members).
+      const more = branches.length > 4 ? branches.length - 3 : 0;
+      h += `<div class="offout" style="grid-column:${2 * k + 1}">` + branches.map((b, x) => {
+        const c = D.connections[b.via];
+        return `<button class="p-chip p-branch${more && x >= 3 ? " p-hidden" : ""}" data-path="${esc(b.path)}" title="${p.kind === "rategroup" ? "Another member of this rate group" : "The data can also go here: follow this branch instead"}">⑂ ${p.kind === "rategroup" ? `${(c.src_index ?? 0) + 1}. <b>${esc(short(b.to))}</b>.${esc(c.dst_port)}` : `${esc(c.src_port)} → <b>${esc(short(b.to))}</b>`}</button>`;
+      }).join("") + (more ? `<button class="p-chip p-more" title="${esc(branches.slice(3).map((b) => short(b.to)).join("\n"))}">⑂ ${more} more ${p.kind === "rategroup" ? "members" : "branches"}…</button>` : "") + chips(outs, "out") + `</div>`;
+    });
+    if (p.loop) {
+      const c = D.connections[p.loop.via];
+      h += `<div class="p-ret loop" style="grid-column:${col(p.loop.to, n - 1)};grid-row:${nt + 4 + nr}" title="${esc(`${c.src}.${c.src_port} → ${c.dst}.${c.dst_port} (${c.dst_kind})`)}"><span>↻ ${esc(c.src_port)} → <b>${esc(short(c.dst))}</b>.${esc(c.dst_port)} · back to stage ${p.loop.to + 1}</span></div>`;
+    }
+    return h + `</div>`;
+  }
+  function pathTableHTML(p) {
+    const buf = p.kind === "buffer";
+    return `<table class="t"><thead><tr><th class="num">#</th><th>Stage</th><th>Enters on</th><th>Call</th><th>Storage</th>${buf ? '<th class="num">Holds</th>' : ""}<th>When full</th></tr></thead><tbody>` +
+      p.stages.map((s, k) => {
+        const i = instByName[s.instance] || {};
+        const c = s.via != null ? D.connections[s.via] : null;
+        const store = [...(s.allocates || []).map((a) => `allocates ${a.size != null ? fmtB(a.size) : "? B"} from ${short(a.pool)}`),
+          s.entry ? `entry ${s.entry.port}[${s.entry.index}], depth ${fmt(s.entry.depth)}` : "", i.queue_size != null ? `queue ${i.queue_size}` : ""].filter(Boolean).join("; ");
+        const holds = (s.holds || []).reduce((a, x) => a + x.n, 0);
+        return `<tr class="clickable" data-stage="${k}"><td class="num">${k + 1}</td><td class="mono">${esc(s.instance)}</td><td class="mono">${c ? portName(c.dst_port, c.dst_index) : "–"}</td>
+          <td>${c ? esc(c.dst_kind) : "start"}</td><td>${esc(store || "–")}</td>${buf ? `<td class="num">${holds || "–"}</td>` : ""}<td>${c && c.dst_kind === "async" ? esc(c.queue_full || "–") : "–"}</td></tr>`;
+      }).join("") + (p.loop ? (() => {
+        const c = D.connections[p.loop.via];
+        return `<tr class="clickable" data-stage="${p.loop.to}"><td class="num">↻</td><td class="mono">${esc(c.dst)} (stage ${p.loop.to + 1})</td><td class="mono">${portName(c.dst_port, c.dst_index)}</td><td>${esc(c.dst_kind)}</td><td>loops back</td>${buf ? "<td></td>" : ""}<td>${c.dst_kind === "async" ? esc(c.queue_full || "–") : "–"}</td></tr>`;
+      })() : "") + "</tbody></table>" +
+      (buf ? `<p class="small">Over all its routes, ${esc(short(p.stages[0].instance))} can have up to <b>${fmt(p.held_total)}</b> buffers in flight: the bound the buffer pool checks use.</p>` : "");
+  }
+  // Pool buffers the stages of a track can hold at once, against the buffers in the pool that fit its request.
+  function budgetHTML(p) {
+    const rows = p.tracks.filter((t) => t.budget).map((t) => {
+      const b = t.budget;
+      const segs = t.holds.map((x) => [`${short(p.stages[x.stage].instance)} ${x.n}`, x.n, `Stage ${x.stage + 1}, ${p.stages[x.stage].instance}: ${x.n} ${x.what}`]);
+      const other = p.kind === "buffer" ? Math.max(0, p.held_total - b.held) : 0;
+      const held = b.held + other;
+      const scale = Math.max(held, b.fits, 1) * 1.05;
+      const over = held > b.fits;
+      const colors = ["--series-2", "--series-1", "--series-3", "--series-7", "--series-5"];
+      const bar = segs.map(([l, n, tip], i) => `<span class="seg" style="width:${100 * n / scale}%;background:var(${colors[i % colors.length]})" title="${esc(tip)}">${esc(l)}</span>`).join("")
+        + (other ? `<span class="seg other" style="width:${100 * other / scale}%" title="Held on ${esc(short(p.stages[0].instance))}'s other routes">other routes ${other}</span>` : "")
+        + `<span class="cap" style="left:${100 * b.fits / scale}%" title="${b.fits} buffers fit"></span>`;
+      const fitText = t.size != null ? `${b.fits} of ${b.pool_total} buffers are ≥ ${fmtB(t.size)}` : `${b.pool_total} buffers; request size unknown`;
+      return `<div class="p-budget"><div class="small"><b class="fg">Buffers in flight</b><br>${esc(short(t.owner))} from <span class="mono">${esc(short(t.pool))}</span></div>
+        <div class="bar">${bar}</div>
+        <div class="small">${rankDot(over ? 3 : 0)} <b class="fg">${held} held, ${b.fits} fit</b>${other ? ` (${b.held} on this route)` : ""}<br>${esc(fitText)}</div></div>`;
+    });
+    return rows.length ? `<div class="p-budgets" title="Worst case: every queue on the way full of these buffers">${rows.join("")}</div>` : "";
+  }
+  // The path in the topology graph: its instances and connections highlighted, the rest faded.
+  function showPathInGraph(p) {
+    selectTab("graph", true);
+    const names = p.stages.map((s) => s.instance);
+    if (names.some((n) => !cy.getElementById(n).length)) {
+      $("#g-passive").checked = true; $("#g-isolated").checked = true;
+      cy.elements().remove(); cy.add(buildElements()); layout();
+    }
+    $("#g-search").value = "";
+    $$("#g-sev .sev-toggle").forEach((b) => b.setAttribute("aria-pressed", "false"));
+    applyFilters();
+    const conns = p.stages.slice(1).map((s) => D.connections[s.via]);
+    if (showBuffers) for (const t of p.tracks) for (const ci of t.return.via) conns.push(D.connections[ci]);
+    if (p.loop) conns.push(D.connections[p.loop.via]);
+    const nodes = cy.collection();
+    names.forEach((n) => { nodes.merge(cy.getElementById(n)); });
+    conns.forEach((c) => { const n = cy.getElementById(c.dst); if (n.length && !n.hasClass("group")) nodes.merge(n); });
+    const edges = cy.edges().filter((e) => conns.some((c) => e.data("source") === c.src && e.data("target") === c.dst));
+    cy.elements().not(nodes).not(nodes.ancestors()).not(edges).addClass("faded");
+    edges.addClass("hl");
+    cy.$(":selected").unselect();
+    cy.animate({ fit: { eles: nodes, padding: 50 } }, { duration: 250 });
+    $("#panel").innerHTML = `<h3>Path: ${esc(p.title)}</h3><div class="small">${esc(pathSummary(p))}</div>
+      <ol class="p-panel-stages">${p.stages.map((s) => `<li><button class="linkish mono" data-inst="${esc(s.instance)}">${esc(s.instance)}</button></li>`).join("")}</ol>
+      <button class="btn btn-xs p-open" data-path="${esc(p.id)}">← Back to the path</button>
+      <p class="small">Click an instance for its sizing; click the background to clear the highlight.</p>`;
+  }
+  $("#panel").addEventListener("click", (ev) => {
+    const b = ev.target.closest(".p-panel-stages [data-inst]");
+    if (b) { const n = cy.getElementById(b.dataset.inst); cy.animate({ center: { eles: n }, zoom: Math.max(cy.zoom(), 1.2) }, { duration: 250 }); select(b.dataset.inst); }
+  });
+  // ---- Trace your own: a plain wiring walk from any instance, done here rather than in paths.py, so any
+  // start works. It follows connections only (and a component's buffer forwards where the C++ gave them): no
+  // queue model, no buffer ownership, no budgets.
+  const TRACE_DEPTH = 8, TRACE_MAX = 40;
+  const FOLLOW = { b: "buffers", a: "async messages", s: "sync calls" };
+  const returnish = (port) => /return|dealloc/i.test(port);
+  const isPoolMgr = (name) => (instByName[name] || {}).component === "Svc.BufferManager";
+  function traceKind(c) { return c.carries_buffer ? "b" : c.dst_kind === "async" ? "a" : "s"; }
+  function traceRoutes(start, dir, follow) {
+    const ok = (c) => !c.pattern && instByName[c.src] && instByName[c.dst] && follow.includes(traceKind(c))
+      && !returnish(c.src_port) && !returnish(c.dst_port) && c.port_type !== "Fw.BufferGet";
+    // Where a buffer arriving on `port` goes next: the knowledge table, else the C++ (undefined if neither says).
+    const fwd = (name, port) => {
+      const i = instByName[name] || {};
+      return (D.data_flows || {})[i.component]?.[port] ?? (i.settings || {}).buffer_forwards?.[port];
+    };
+    const idx = new Map(D.connections.map((c, i) => [c, i]));
+    // Next connections from `name`, which the walk entered through connection `via` (null at the start).
+    function next(name, via) {
+      if (dir === "down") {
+        let out = D.connections.filter((c) => c.src === name && ok(c));
+        const f = via && via.carries_buffer ? fwd(name, via.dst_port) : null;
+        if (f) out = out.filter((c) => !c.carries_buffer || f.includes(c.src_port));
+        return out;
+      }
+      let ins = D.connections.filter((c) => c.dst === name && ok(c));
+      if (via && via.carries_buffer) ins = ins.filter((c) => { const f = c.carries_buffer ? fwd(name, c.dst_port) : null; return !f || f.includes(via.src_port); });
+      return ins;
+    }
+    const routes = [];
+    (function go(name, route, seen) {
+      if (routes.length >= TRACE_MAX) return;
+      const via = route.length ? route[route.length - 1] : null;
+      const nx = route.length >= TRACE_DEPTH || (route.length && isPoolMgr(name)) ? [] : next(name, via).filter((c) => !seen.has(dir === "down" ? c.dst : c.src));
+      if (!nx.length) { routes.push(route); return; }
+      for (const c of nx) {
+        const to = dir === "down" ? c.dst : c.src;
+        go(to, route.concat([c]), new Set([...seen, to]));
+      }
+    })(start, [], new Set([start]));
+    // Stages in flow order: upstream routes are walked backwards, so turn them round.
+    return routes.map((r) => {
+      if (dir === "down") return [{ instance: start, via: null }].concat(r.map((c) => ({ instance: c.dst, via: idx.get(c) })));
+      const rev = r.slice().reverse();
+      return (rev.length ? [{ instance: rev[0].src, via: null }] : [{ instance: start, via: null }]).concat(rev.map((c) => ({ instance: c.dst, via: idx.get(c) })));
+    });
+  }
+  function makeTrace(start, dir, follow) {
+    const base = `trace:${dir}:${follow}:${start}`;
+    const followText = [...follow].map((k) => FOLLOW[k]).join(", ");
+    const group = `Trace ${dir === "up" ? "↑ to" : "↓ from"} ${short(start)}`;
+    TRACE.forEach((p) => delete pathById[p.id]);
+    TRACE = traceRoutes(start, dir, follow).map((stages, k) => {
+      const findings = [];
+      D.findings.forEach((f, i) => {
+        const at = stages.map((s, x) => (s.instance === f.target ? x : -1)).filter((x) => x >= 0);
+        if (at.length) findings.push({ i, stages: at });
+      });
+      const worst = Math.max(0, ...findings.map((x) => RANK[D.findings[x.i].severity] || 0));
+      const ends = stages.length > 1 ? `${short(stages[0].instance)} → ${short(stages[stages.length - 1].instance)}` : `${short(start)} (nothing to follow)`;
+      return { id: `${base}:${k}`, kind: "trace", group, title: ends, subject: start, root: base, dir, followText, stages, findings, worst, tracks: [], branches: [] };
+    });
+    // Branches, as paths.py works them out: where another route of this trace leaves this one.
+    for (const p of TRACE) {
+      const seen = new Set();
+      for (const q of TRACE) {
+        if (q === p) continue;
+        let k = 0;
+        while (k < Math.min(p.stages.length, q.stages.length) && p.stages[k].instance === q.stages[k].instance && p.stages[k].via === q.stages[k].via) k++;
+        const key = `${k - 1}:${k < q.stages.length ? q.stages[k].via : ""}`;
+        if (k > 0 && k < q.stages.length && !seen.has(key)) { seen.add(key); p.branches.push({ at: k - 1, path: q.id, via: q.stages[k].via, to: q.stages[k].instance }); }
+      }
+    }
+    TRACE.forEach((p) => { pathById[p.id] = p; });
+    return TRACE[0];
+  }
+  // A trace id (trace:<dir>:<follow>:<start>:<k>) from a link: walk it again.
+  function traceFromId(id) {
+    const m = /^trace:(down|up):([bas]+):(.+):(\d+)$/.exec(id || "");
+    if (!m || !instByName[m[3]]) return;
+    $("#p-trace").open = true;
+    $("#t-start").value = m[3]; $("#t-dir").value = m[1];
+    for (const k of ["b", "a", "s"]) $("#t-" + k).checked = m[2].includes(k);
+    makeTrace(m[3], m[1], m[2]);
+  }
+  function runTrace(start, dir) {
+    const follow = ["b", "a", "s"].filter((k) => $("#t-" + k).checked).join("") || "b";
+    if (!instByName[start]) { $("#t-msg").textContent = "No instance called that: pick one from the list."; return; }
+    $("#t-msg").textContent = "";
+    $("#t-start").value = start; $("#t-dir").value = dir;
+    $("#p-filter").value = "";
+    const first = makeTrace(start, dir, follow);
+    selectTab("paths");
+    showPath(first.id);
+  }
+
+  let showBuffers = true;
+  function showPath(id) {
+    const p = pathById[id] || byWorst(P)[0] || TRACE[0];
+    if (!p) return;
+    currentPath = p.id;
+    if (history.replaceState && $("#tab-paths").classList.contains("active")) history.replaceState(null, "", "#paths/" + encodeURIComponent(p.id));
+    const sub = p.kind === "buffer" ? `Buffers from <span class="mono">${esc(p.subject)}</span> allocated by <span class="mono">${esc(p.stages[0].instance)}</span>`
+      : p.kind === "downlink" ? `Through <span class="mono">${esc(p.subject)}</span> entry <span class="mono">${esc(p.entry)}</span> to the link`
+      : p.kind === "uplink" ? `Data received by <span class="mono">${esc(p.subject)}</span>`
+      : p.kind === "message" ? `Async messages from <span class="mono">${esc(p.subject)}</span>${p.loop ? ", back to an earlier stage" : ""}`
+      : p.kind === "rategroup" ? `Member ${p.stages[p.stages.length - 1].member.order + 1} of ${p.members} of <span class="mono">${esc(p.subject)}</span>`
+      : `<b>Plain wiring trace</b> ${p.dir === "up" ? "upstream to" : "downstream from"} <span class="mono">${esc(p.subject)}</span>, following ${esc(p.followText)}: no buffer tracks or budgets`;
+    const link = location.href.split("#")[0] + "#paths/" + encodeURIComponent(p.id);
+    const fl = p.findings.map((x) => `<div class="p-fstages small">Stage${x.stages.length > 1 ? "s" : ""} ${x.stages.map((k) => k + 1).join(", ")}</div>` + findingHTML(D.findings[x.i], x.i, { noPath: true })).join("");
+    $("#p-view").innerHTML = `<div class="p-head"><div><h2>${esc(p.title)}</h2><div class="small">${sub} · ${esc(pathSummary(p))}</div></div>
+      <div class="p-tools">${p.tracks.length ? `<label title="Bars above the cards show which buffer travels where; dashed lines below show how each one is returned"><input type="checkbox" id="p-buffers"${showBuffers ? " checked" : ""}> Buffers and returns</label>` : ""}
+        <button class="btn" id="p-graph" title="Highlight this path in the topology graph">Show in topology</button>
+        <button class="btn copy-hint" data-hint="${esc(link)}" title="Copy a link that opens this report on this path">⧉ Copy link</button></div></div>
+      ${showBuffers ? budgetHTML(p) : ""}
+      <div class="lane-wrap">${laneHTML(p)}</div>
+      <div class="p-legend">${showBuffers && p.tracks.length ? `<span><span class="p-track pool lg">pool buffer</span> <span class="p-track own lg">own buffer</span> which buffer travels where</span>
+        <span><span class="line" style="border-color:var(--series-2);border-top-style:dashed"></span>how it is returned (right to left)</span>` : ""}<span><span class="line" style="border-color:var(--series-1);border-top-width:3px"></span>async: enqueued on the receiver's queue</span>
+        <span><span class="line" style="border-color:var(--neutral-edge)"></span>sync / guarded call</span>
+        <span><span class="full assert">assert when full</span> <span class="full">drop / hook when full</span></span>
+        <span><span class="p-chip">+ input</span> connection not on this path (hover for details); an active or queued stage serves these from the same queue</span>
+        <span><span class="p-chip" style="border-style:solid;border-color:var(--series-1)">⑂ branch</span> follow it instead</span>
+        ${p.loop ? `<span><span class="line" style="border-color:var(--series-3);border-top-style:dashed"></span>↻ loops back to an earlier stage</span>` : ""}</div>
+      ${p.tracks.length ? `<p class="p-narrow small">On a narrow screen the stages run top to bottom; widen the window for buffer tracks and returns.</p>` : ""}
+      <div class="p-below"><div><h3>Findings on this path (${p.findings.length})</h3>${fl || `<p class="hint">✓ None.</p>`}</div>
+        <div><h3>Stages</h3><div class="p-table">${pathTableHTML(p)}</div></div></div>`;
+    drawPathList();
+  }
+  (function pathsTab() {
+    if (!P.length) return;
+    $("#p-filter").addEventListener("input", drawPathList);
+    $("#p-view").addEventListener("change", (ev) => {
+      if (ev.target.id === "p-buffers") { showBuffers = ev.target.checked; showPath(currentPath); }
+    });
+    $("#p-view").addEventListener("click", (ev) => {
+      if (ev.target.closest("#p-graph")) { showPathInGraph(pathById[currentPath]); return; }
+      const copy = ev.target.closest(".copy-hint");
+      if (copy) { ev.preventDefault(); copyHint(copy); return; }
+      if (ev.target.closest(".hint-show")) return;
+      const more = ev.target.closest(".p-more");
+      if (more) { more.parentNode.querySelectorAll(".p-hidden").forEach((b) => b.classList.remove("p-hidden")); more.remove(); return; }
+      const nm = ev.target.closest(".stage .nm");
+      if (nm) { selectTab("graph", true); focusNode(nm.dataset.inst); return; }
+      const row = ev.target.closest("tr[data-stage]");
+      if (row) {
+        const st = $(`#p-view .stage[data-stage="${row.dataset.stage}"]`);
+        st.scrollIntoView({ block: "nearest", inline: "center" });
+        st.classList.remove("flash"); void st.offsetWidth; st.classList.add("flash");
+        return;
+      }
+      const f = ev.target.closest(".finding[data-fi]");
+      if (f && !window.getSelection().toString()) jumpTo(D.findings[Number(f.dataset.fi)]);
+    });
+    $("#t-insts").innerHTML = D.instances.map((i) => `<option value="${esc(i.name)}">`).join("");
+    $("#t-go").addEventListener("click", () => runTrace($("#t-start").value.trim(), $("#t-dir").value));
+    $("#t-start").addEventListener("keydown", (ev) => { if (ev.key === "Enter") runTrace($("#t-start").value.trim(), $("#t-dir").value); });
+    $("#panel").addEventListener("click", (ev) => {
+      const b = ev.target.closest(".t-here");
+      if (b) { $("#p-trace").open = true; runTrace(b.dataset.inst, b.dataset.dir); }
+    });
+    showPath(null);
+  })();
+
   // deep links: report.html#queues, #graph, #buffers, ... open that tab
-  const fromHash = () => selectTab(location.hash.slice(1));
+  const fromHash = () => {
+    const [tab, ...rest] = location.hash.slice(1).split("/");
+    if (tab === "paths" && P.length) openPath(rest.length ? decodeURIComponent(rest.join("/")) : null);
+    else selectTab(tab);
+  };
   window.addEventListener("hashchange", fromHash);
   fromHash();
 })();

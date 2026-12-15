@@ -20,6 +20,7 @@
 <nav class="tabs" role="tablist" id="tabs">
   <button role="tab" data-tab="overview" aria-selected="true">Overview</button>
   <button role="tab" data-tab="graph">Topology</button>
+  <button role="tab" data-tab="paths">Paths</button>
   <button role="tab" data-tab="queues">Queues</button>
   <button role="tab" data-tab="buffers">Buffer pools</button>
   <button role="tab" data-tab="comqueue">ComQueue</button>
@@ -59,6 +60,26 @@
       </div>
       <div id="cy"></div>
       <aside id="panel" class="panel"><div class="panel-empty">Click an instance to see its sizing.</div></aside>
+    </div>
+  </section>
+  <section id="tab-paths" class="tab">
+    <div class="paths-layout">
+      <aside class="card paths-rail">
+        <details class="p-trace" id="p-trace"><summary>Trace your own</summary>
+          <div class="p-trace-form">
+            <input id="t-start" list="t-insts" placeholder="Start instance…" aria-label="Start instance" autocomplete="off"><datalist id="t-insts"></datalist>
+            <select id="t-dir" aria-label="Direction"><option value="down">↓ downstream</option><option value="up">↑ upstream</option></select>
+            <div class="t-kinds"><label><input type="checkbox" id="t-b" checked> buffers</label> <label><input type="checkbox" id="t-a" checked> async</label> <label><input type="checkbox" id="t-s"> sync</label></div>
+            <button class="btn" id="t-go">Trace</button>
+            <div class="small">Follows the wiring only, up to 8 hops; stops at buffer managers.</div>
+            <div class="small" id="t-msg" role="status"></div>
+          </div>
+        </details>
+        <input type="search" id="p-filter" placeholder="Filter paths or instances…" aria-label="Filter paths">
+        <div class="small" id="p-count"></div>
+        <div id="p-list" role="list"></div>
+      </aside>
+      <div class="card" id="p-view"></div>
     </div>
   </section>
   <section id="tab-queues" class="tab"><div class="card"><h2>Component message queues</h2>
