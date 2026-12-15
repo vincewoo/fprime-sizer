@@ -1,6 +1,6 @@
 # Design: a "Paths" view for the HTML report
 
-Status: phase 1 built (`src/fprime_sizer/paths.py`, the Paths tab in the report). Phases 2 and 3 are still proposals.
+Status: phases 1 and 2 built (`src/fprime_sizer/paths.py`, the Paths tab in the report). Phase 3 is still a proposal.
 
 What phase 1 does differently from the text below:
 
@@ -12,7 +12,21 @@ What phase 1 does differently from the text below:
   about) instead of a list of path ids, because the paths are built after the rules run.
 - `knowledge.DATA_FLOWS` covers ComStub, whose `dataIn` handler passes the buffer to a helper that the C++ reader
   cannot follow.
-- The first path shown is the one with the worst finding and, among those, the most findings. Mockup: [`mockup.html`](mockup.html), static and hand-written from the data in
+- The first path shown is the one with the worst finding and, among those, the most findings.
+
+What phase 2 does differently:
+
+- Ownership tracks are computed for every path (`tracks` in the JSON), not only for buffer paths. A track ends where a
+  stage allocates, copies (`BUFFER_CONSUMERS`), does not pass the buffer to the next connection according to its
+  handler, or sends on a connection that carries no buffer. Buffers an instance owns itself (ComQueue, ComAggregator,
+  the framer) get gray tracks, and their returns end at the owner.
+- Return legs use the knowledge table too: `DATA_FLOWS` gained DpManager, BufferAccumulator and DpWriter, whose
+  handlers copy or queue the buffer. With them every return in Ref reaches its pool or owner. The walk prefers a return
+  to the previous stage, steps back to the caller after a synchronous send, and falls back to a buffer handed back on
+  another port (a data product producer's `productSendOut`).
+- The budget strip is drawn per pool track, so the uplink shows the driver's read buffer and the frame buffer
+  separately. On buffer paths it adds the allocator's other routes, to match B003.
+- "Uplink paths from `_receive_chain`" was already covered by phase 1's data walk. Mockup: [`mockup.html`](mockup.html), static and hand-written from the data in
 `examples/ref-undersized-report.html`. Open it in a browser.
 
 ## Problem

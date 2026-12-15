@@ -9,6 +9,10 @@ each one. Three kinds are built:
   the driver that sends the bytes.
 * ``uplink``: from each driver's received-data output, along the data ports to wherever the data ends up.
 
+Each path also gets its buffer **tracks**: which buffer is travelling along which stretch of the path (one
+allocated from a pool, or an instance's own), where it is handed back, the connections it is returned on, and, for
+pool buffers, how many the stages can hold against how many in the pool fit the request.
+
 Paths only reorganize what the analysis already computed. They refer to ``Deployment.connections`` and to
 ``Result.findings`` by index, so they are built after the findings are sorted.
 """
@@ -241,10 +245,148 @@ class _Builder:
                         branches.append({"at": k - 1, "path": q["id"], "via": qk[k][1], "to": qk[k][0]})
                 p["branches"] = branches
 
+    # ------------------------------------------------------------------ buffer tracks and returns
+    def flows(self, inst: Instance, port: str) -> Optional[list[str]]:
+        """Output ports a buffer arriving on ``port`` leaves on: the knowledge table, else the C++; None if unknown."""
+        known = knowledge.DATA_FLOWS.get(inst.component, {}).get(port)
+        return known if known is not None else inst.settings.get("buffer_forwards", {}).get(port)
+
+    def is_return(self, c: Connection) -> bool:
+        dst = self.dep.instances.get(c.dst)
+        to_pool = dst is not None and dst.component == "Svc.BufferManager" and c.dst_port == "bufferSendIn"
+        return c.carries_buffer and not c.pattern and (_returnish(c.src_port) or _returnish(c.dst_port) or to_pool)
+
+    def tracks(self, p: dict[str, Any]) -> list[dict[str, Any]]:
+        """Stretches of the path that one buffer travels, start and end stage included.
+
+        A buffer path is one pool buffer from start to end. On a data path a buffer stops travelling at a stage that
+        allocates a new one, copies it (``BUFFER_CONSUMERS``), whose handler does not pass it to the next connection,
+        or whose next connection carries no buffer (``Fw.Com`` packets are copied).
+        """
+        from .analysis import BUFFER_CONSUMERS
+
+        st, conns = p["stages"], self.dep.connections
+        if p["kind"] == "buffer":
+            a = st[0]["allocates"][0]
+            return [{"from": 0, "to": len(st) - 1, "pool": a["pool"], "owner": st[0]["instance"], "size": a["size"]}]
+        out: list[dict[str, Any]] = []
+        cur: Optional[dict[str, Any]] = None
+        for k, s in enumerate(st):
+            inst = self.dep.instances[s["instance"]]
+            nxt = conns[st[k + 1]["via"]] if k + 1 < len(st) else None
+            if cur is not None:
+                go_on = nxt is not None and nxt.carries_buffer and not s.get("allocates") and inst.component not in BUFFER_CONSUMERS
+                fw = self.flows(inst, conns[s["via"]].dst_port) if go_on else None
+                if fw is not None and nxt.src_port not in fw:
+                    go_on = False
+                if not go_on:
+                    cur["to"] = k
+                    out.append(cur)
+                    cur = None
+            if cur is None and nxt is not None and nxt.carries_buffer:
+                a = (s.get("allocates") or [None])[0]
+                cur = {"from": k, "pool": a["pool"] if a else None, "owner": inst.name, "size": a["size"] if a else None}
+        return out
+
+    def return_leg(self, p: dict[str, Any], t: dict[str, Any]) -> dict[str, Any]:
+        """How the buffer of track ``t`` gets back to its pool (or its owner) from where it stops travelling.
+
+        The first hop is a return connection from the end stage back to the stage before it, or to the pool. When the
+        end stage was called synchronously and returns nothing itself (a driver's send), its caller returns the
+        buffer, so the search moves one stage back. After that, each handler's known forwards are followed, or
+        failing that its return connections, preferring the pool or owner, then the stages back along the path.
+        """
+        st, conns = p["stages"], self.dep.connections
+        names = [s["instance"] for s in st]
+        owner, pool = t["owner"], t["pool"]
+
+        def home(name: str) -> bool:
+            """A pool buffer is back when it reaches a pool (its allocator still has to pass it on); an own buffer
+            when it reaches its owner."""
+            if not pool:
+                return name == owner
+            n = self.dep.instances.get(name)
+            return n is not None and n.component == "Svc.BufferManager"
+
+        j, first = t["to"], None
+        while j > t["from"]:
+            outs = [c for c in self.dep.connections_from(names[j]) if self.is_return(c)]
+            pick = [c for c in outs if c.dst == names[j - 1]] or [c for c in outs if pool and c.dst == pool]
+            if pick:
+                first = pick[0]
+                break
+            if conns[st[j]["via"]].dst_kind not in ("sync", "guarded"):
+                break
+            j -= 1
+        if first is None:
+            # No return port: a buffer handed back to an earlier stage on another port (a data product producer
+            # sends its filled buffer back to the manager that gave it out). Requests for a buffer (*Get) don't count.
+            j = t["to"]
+            back = [c for c in self.dep.connections_from(names[j]) if c.carries_buffer and not c.pattern
+                    and not c.port_type.endswith("Get") and c.dst in names[:j]]
+            first = back[0] if back else None
+        if first is None:
+            return {"start": t["to"], "via": [], "to": None, "complete": False}
+        hops, seen = [first], set()  # (instance, input port): a buffer can pass one instance twice on different ports
+
+        def rank(c: Connection) -> tuple[int, int]:
+            if home(c.dst):
+                return (0, 0)
+            if self.is_return(c):
+                return (1, -names.index(c.dst) if c.dst in names else 1)  # the nearest stage back along the path first
+            return (2, 0)
+
+        while not home(hops[-1].dst) and len(hops) < MAX_DEPTH:
+            node = self.dep.instances.get(hops[-1].dst)
+            if node is None or (node.name, hops[-1].dst_port) in seen:
+                break
+            seen.add((node.name, hops[-1].dst_port))
+            fw = self.flows(node, hops[-1].dst_port)
+            outs = [c for c in self.dep.connections_from(node.name) if c.carries_buffer and not c.pattern]
+            outs = [c for c in outs if c.src_port in fw] if fw is not None else [c for c in outs if self.is_return(c)]
+            if not outs:
+                break  # kept or freed here
+            hops.append(min(outs, key=rank))
+        end = hops[-1].dst
+        return {"start": j, "via": [self.conn_index[id(c)] for c in hops], "to": end, "complete": home(end)}
+
+    def budget(self, t: dict[str, Any]) -> dict[str, Any]:
+        """Pool buffers the track's stages can hold at once, against the buffers in the pool that fit its request."""
+        pool = next(x for x in self.dep.pools if x.instance == t["pool"])
+        total = sum(b.count or 0 for b in pool.bins)
+        fits = total if t["size"] is None else sum(b.count or 0 for b in pool.bins if b.size is not None and b.size >= t["size"])
+        return {"held": sum(h["n"] for h in t["holds"]), "fits": fits, "pool_total": total}
+
+    def attach_tracks(self) -> None:
+        conns = self.dep.connections
+        for p in self.paths:
+            tracks = self.tracks(p)
+            for t in tracks:
+                if t["pool"]:
+                    # What each stage of the track holds of this buffer: the allocator one, then the queues on the way
+                    # (the stores ``buffers_held`` counts). Buffer paths already have them on their stages.
+                    t["holds"] = []
+                    for k in range(t["from"], t["to"] + 1):
+                        s = p["stages"][k]
+                        if p["kind"] == "buffer":
+                            held = [(h["n"], h["what"]) for h in s.get("holds", [])]
+                        elif k == t["from"]:
+                            held = [(1, "allocated")]
+                        else:
+                            held = self.an.held_at(conns[s["via"]], self.dep.instances[s["instance"]])
+                        for n, w in held:
+                            t["holds"].append({"stage": k, "n": n, "what": w})
+                            if p["kind"] != "buffer":
+                                s.setdefault("holds", []).append({"n": n, "what": w})
+                    t["budget"] = self.budget(t)
+                t["return"] = self.return_leg(p, t)
+            p["tracks"] = tracks
+
     def build(self) -> list[dict[str, Any]]:
         self.uplink_paths()
         self.downlink_paths()
         self.buffer_paths()
+        self.attach_tracks()
         self.attach_findings(self.an.r.findings)
         self.attach_branches()
         order = {"uplink": 0, "downlink": 1, "buffer": 2}

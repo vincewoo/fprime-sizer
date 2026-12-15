@@ -833,10 +833,42 @@
     return list.slice(0, 2).map((c) => `<span class="p-chip" title="${esc(tip(c))}">${label(c)}</span>`).join("")
       + (list.length > 2 ? `<span class="p-chip" title="${esc(list.slice(2).map(tip).join("\n"))}">+ ${list.length - 2} more ${dir === "in" ? "inputs" : "outputs"}</span>` : "");
   }
+  // Rows for spans [a, b] of stages, so that spans in one row don't touch: returns the row of each and the count.
+  function packRows(spans) {
+    const ends = [];
+    const rows = spans.map(([a, b]) => {
+      let r = ends.findIndex((e) => e < a);
+      if (r < 0) { r = ends.length; ends.push(0); }
+      ends[r] = b;
+      return r;
+    });
+    return [rows, ends.length];
+  }
+  const col = (a, b) => `${2 * a + 1} / ${2 * b + 2}`;  // grid columns covering stages a..b
+  function trackLabel(t) {
+    return t.pool ? `${short(t.owner)} allocates from ${short(t.pool)}${t.size != null ? " · " + fmtB(t.size) : ""}` : `${short(t.owner)}'s own buffer`;
+  }
+  function returnHTML(t, row) {
+    const r = t.return;
+    const hops = r.via.map((ci) => D.connections[ci]);
+    const text = hops.map((c) => `${c.src_port} → ${short(c.dst)}`).join(" · ");
+    const full = hops.map((c) => `${c.src}.${c.src_port} → ${c.dst}.${c.dst_port}`).join("\n");
+    const where = r.complete ? (t.pool ? `back to ${short(t.pool)}` : `back to ${short(t.owner)}`) : "";
+    const tip = `${trackLabel(t)}: returned from ${short(hops.length ? hops[0].src : t.owner)}\n${full}` + (r.complete ? "" : "\nNo return to the pool found after this: a possible leak, or a component whose C++ was not followed.");
+    const msg = r.complete ? `${esc(text)} <b>${esc(where)}</b>` : `${esc(text)}${text ? " · " : ""}<b>no return to ${esc(short(t.pool || t.owner))} found</b>`;
+    return `<div class="p-ret ${t.pool ? "pool" : "own"}${r.complete ? "" : " broken"}" style="grid-column:${col(t.from, r.start)};grid-row:${row}" title="${esc(tip)}"><span>${msg}</span></div>`;
+  }
   function laneHTML(p) {
     const n = p.stages.length;
     const cols = n > 1 ? `repeat(${n - 1}, minmax(150px, 185px) 118px) minmax(150px, 185px)` : "minmax(150px, 185px)";
-    let h = `<div class="lane" style="grid-template-columns:${cols}">`;
+    const tracks = showBuffers ? p.tracks : [];
+    const [trackRow, nt] = packRows(tracks.map((t) => [t.from, t.to]));
+    const [retRow] = packRows(tracks.map((t) => [t.from, t.return.start]));
+    let h = `<div class="lane" style="grid-template-columns:${cols};--r-in:${nt + 1};--r-stage:${nt + 2};--r-out:${nt + 3}">`;
+    tracks.forEach((t, x) => {
+      h += `<div class="p-track ${t.pool ? "pool" : "own"}" style="grid-column:${col(t.from, t.to)};grid-row:${trackRow[x] + 1}" title="${esc(trackLabel(t))}: stages ${t.from + 1} to ${t.to + 1}"><span>${esc(trackLabel(t))}</span></div>`;
+      h += returnHTML(t, nt + 4 + retRow[x]);
+    });
     p.stages.forEach((s, k) => {
       const next = p.stages[k + 1];
       const branches = p.branches.filter((b) => b.at === k);
@@ -867,6 +899,57 @@
       }).join("") + "</tbody></table>" +
       (buf ? `<p class="small">Over all its routes, ${esc(short(p.stages[0].instance))} can have up to <b>${fmt(p.held_total)}</b> buffers in flight: the bound the buffer pool checks use.</p>` : "");
   }
+  // Pool buffers the stages of a track can hold at once, against the buffers in the pool that fit its request.
+  function budgetHTML(p) {
+    const rows = p.tracks.filter((t) => t.budget).map((t) => {
+      const b = t.budget;
+      const segs = t.holds.map((x) => [`${short(p.stages[x.stage].instance)} ${x.n}`, x.n, `Stage ${x.stage + 1}, ${p.stages[x.stage].instance}: ${x.n} ${x.what}`]);
+      const other = p.kind === "buffer" ? Math.max(0, p.held_total - b.held) : 0;
+      const held = b.held + other;
+      const scale = Math.max(held, b.fits, 1) * 1.05;
+      const over = held > b.fits;
+      const colors = ["--series-2", "--series-1", "--series-3", "--series-7", "--series-5"];
+      const bar = segs.map(([l, n, tip], i) => `<span class="seg" style="width:${100 * n / scale}%;background:var(${colors[i % colors.length]})" title="${esc(tip)}">${esc(l)}</span>`).join("")
+        + (other ? `<span class="seg other" style="width:${100 * other / scale}%" title="Held on ${esc(short(p.stages[0].instance))}'s other routes">other routes ${other}</span>` : "")
+        + `<span class="cap" style="left:${100 * b.fits / scale}%" title="${b.fits} buffers fit"></span>`;
+      const fitText = t.size != null ? `${b.fits} of ${b.pool_total} buffers are ≥ ${fmtB(t.size)}` : `${b.pool_total} buffers; request size unknown`;
+      return `<div class="p-budget"><div class="small"><b class="fg">Buffers in flight</b><br>${esc(short(t.owner))} from <span class="mono">${esc(short(t.pool))}</span></div>
+        <div class="bar">${bar}</div>
+        <div class="small">${rankDot(over ? 3 : 0)} <b class="fg">${held} held, ${b.fits} fit</b>${other ? ` (${b.held} on this route)` : ""}<br>${esc(fitText)}</div></div>`;
+    });
+    return rows.length ? `<div class="p-budgets" title="Worst case: every queue on the way full of these buffers">${rows.join("")}</div>` : "";
+  }
+  // The path in the topology graph: its instances and connections highlighted, the rest faded.
+  function showPathInGraph(p) {
+    selectTab("graph", true);
+    const names = p.stages.map((s) => s.instance);
+    if (names.some((n) => !cy.getElementById(n).length)) {
+      $("#g-passive").checked = true; $("#g-isolated").checked = true;
+      cy.elements().remove(); cy.add(buildElements()); layout();
+    }
+    $("#g-search").value = "";
+    $$("#g-sev .sev-toggle").forEach((b) => b.setAttribute("aria-pressed", "false"));
+    applyFilters();
+    const conns = p.stages.slice(1).map((s) => D.connections[s.via]);
+    if (showBuffers) for (const t of p.tracks) for (const ci of t.return.via) conns.push(D.connections[ci]);
+    const nodes = cy.collection();
+    names.forEach((n) => { nodes.merge(cy.getElementById(n)); });
+    conns.forEach((c) => { const n = cy.getElementById(c.dst); if (n.length && !n.hasClass("group")) nodes.merge(n); });
+    const edges = cy.edges().filter((e) => conns.some((c) => e.data("source") === c.src && e.data("target") === c.dst));
+    cy.elements().not(nodes).not(nodes.ancestors()).not(edges).addClass("faded");
+    edges.addClass("hl");
+    cy.$(":selected").unselect();
+    cy.animate({ fit: { eles: nodes, padding: 50 } }, { duration: 250 });
+    $("#panel").innerHTML = `<h3>Path: ${esc(p.title)}</h3><div class="small">${esc(pathSummary(p))}</div>
+      <ol class="p-panel-stages">${p.stages.map((s) => `<li><button class="linkish mono" data-inst="${esc(s.instance)}">${esc(s.instance)}</button></li>`).join("")}</ol>
+      <button class="btn btn-xs p-open" data-path="${esc(p.id)}">← Back to the path</button>
+      <p class="small">Click an instance for its sizing; click the background to clear the highlight.</p>`;
+  }
+  $("#panel").addEventListener("click", (ev) => {
+    const b = ev.target.closest(".p-panel-stages [data-inst]");
+    if (b) { const n = cy.getElementById(b.dataset.inst); cy.animate({ center: { eles: n }, zoom: Math.max(cy.zoom(), 1.2) }, { duration: 250 }); select(b.dataset.inst); }
+  });
+  let showBuffers = true;
   function showPath(id) {
     const p = pathById[id] || byWorst(P)[0];
     if (!p) return;
@@ -878,9 +961,13 @@
     const link = location.href.split("#")[0] + "#paths/" + encodeURIComponent(p.id);
     const fl = p.findings.map((x) => `<div class="p-fstages small">Stage${x.stages.length > 1 ? "s" : ""} ${x.stages.map((k) => k + 1).join(", ")}</div>` + findingHTML(D.findings[x.i], x.i, { noPath: true })).join("");
     $("#p-view").innerHTML = `<div class="p-head"><div><h2>${esc(p.title)}</h2><div class="small">${sub} · ${esc(pathSummary(p))}</div></div>
-      <div><button class="btn copy-hint" data-hint="${esc(link)}" title="Copy a link that opens this report on this path">⧉ Copy link</button></div></div>
+      <div class="p-tools">${p.tracks.length ? `<label title="Bars above the cards show which buffer travels where; dashed lines below show how each one is returned"><input type="checkbox" id="p-buffers"${showBuffers ? " checked" : ""}> Buffers and returns</label>` : ""}
+        <button class="btn" id="p-graph" title="Highlight this path in the topology graph">Show in topology</button>
+        <button class="btn copy-hint" data-hint="${esc(link)}" title="Copy a link that opens this report on this path">⧉ Copy link</button></div></div>
+      ${showBuffers ? budgetHTML(p) : ""}
       <div class="lane-wrap">${laneHTML(p)}</div>
-      <div class="p-legend"><span><span class="line" style="border-color:var(--series-1);border-top-width:3px"></span>async: enqueued on the receiver's queue</span>
+      <div class="p-legend">${showBuffers && p.tracks.length ? `<span><span class="p-track pool lg">pool buffer</span> <span class="p-track own lg">own buffer</span> which buffer travels where</span>
+        <span><span class="line" style="border-color:var(--series-2);border-top-style:dashed"></span>how it is returned (right to left)</span>` : ""}<span><span class="line" style="border-color:var(--series-1);border-top-width:3px"></span>async: enqueued on the receiver's queue</span>
         <span><span class="line" style="border-color:var(--neutral-edge)"></span>sync / guarded call</span>
         <span><span class="full assert">assert when full</span> <span class="full">drop / hook when full</span></span>
         <span><span class="p-chip">+ input</span> connection not on this path (hover for details); an active or queued stage serves these from the same queue</span>
@@ -892,7 +979,11 @@
   (function pathsTab() {
     if (!P.length) return;
     $("#p-filter").addEventListener("input", drawPathList);
+    $("#p-view").addEventListener("change", (ev) => {
+      if (ev.target.id === "p-buffers") { showBuffers = ev.target.checked; showPath(currentPath); }
+    });
     $("#p-view").addEventListener("click", (ev) => {
+      if (ev.target.closest("#p-graph")) { showPathInGraph(pathById[currentPath]); return; }
       const copy = ev.target.closest(".copy-hint");
       if (copy) { ev.preventDefault(); copyHint(copy); return; }
       if (ev.target.closest(".hint-show")) return;

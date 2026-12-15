@@ -137,12 +137,19 @@ def tlmpacketizer_packets_per_run(dep: Deployment) -> tuple[int, str]:
 
 # --------------------------------------------------------------------------- data flow
 
-# Where data arriving on an input port goes next, for components whose C++ hands the buffer to a helper the
-# handler parser cannot follow ({component: {input port: [output ports]}}). Used to lay out uplink and
-# downlink paths; the C++ reading (``buffer_forwards``) is used for every other component.
+# Where data or a buffer arriving on an input port goes next, for components whose C++ the handler parser cannot
+# follow (it hands the buffer to a helper, copies it to a local, or queues it) ({component: {input port: [output
+# ports]}}). Used to lay out paths and their buffer returns; the C++ reading (``buffer_forwards``) is used for
+# every other component.
 DATA_FLOWS: dict[str, dict[str, list[str]]] = {
     # dataIn_handler -> handleSynchronousSend / handleAsynchronousSend -> drvSendOut
     "Svc.ComStub": {"dataIn": ["drvSendOut"], "drvReceiveIn": ["dataOut"]},
+    # copies the buffer into a local before productSendOut
+    "Svc.DpManager": {"productSendIn": ["productSendOut"]},
+    # queues the filled buffer and drains it later from its queue
+    "Svc.BufferAccumulator": {"bufferSendInFill": ["bufferSendOutDrain"]},
+    # writes the buffer, then deallocates it on the same port number
+    "Svc.DpWriter": {"bufferSendIn": ["deallocBufferSendOut"]},
 }
 
 # --------------------------------------------------------------------------- defaults for bursts

@@ -111,6 +111,22 @@ Chips above and below a card are connections that are not on the path; on an act
 queue. A <strong>⑂</strong> chip marks where the data can also go elsewhere; click it to follow that branch. Below the
 lane are the path's findings, with the stage numbers they concern, and the path as a table. Click a stage name to see it
 in the topology.</p>
+<p><strong>Buffers and returns</strong> (on by default) adds three things that the graph can't show:</p>
+<ul>
+  <li><strong>Which buffer travels where.</strong> Bars above the cards span the stages that pass one buffer along. Orange
+  bars are buffers from a pool, labelled with the allocator and its request size; gray bars are an instance's own buffer.
+  A new bar starts where a stage allocates a new buffer or copies the data: on the uplink, the driver's read buffer stops
+  at the frame accumulator, which sends each frame on in a buffer of its own.</li>
+  <li><strong>How each buffer gets back.</strong> Dashed lines under the cards run right to left from where the buffer stops
+  to the pool or to its owner, listing the return connections. A red line means no way back to the pool was found: a
+  possible leak, or a component whose C++ the tool could not follow.</li>
+  <li><strong>Buffers in flight.</strong> For each pool buffer on the path, a bar shows how many the stages can hold at once
+  (the allocator one, every queue on the way full of them), against a line at the number of buffers in the pool large
+  enough for the request. On a buffer route the allocator's other routes are added, so the total is the one
+  <code>B003</code> uses.</li>
+</ul>
+<p><strong>Show in topology</strong> switches to the graph with the path's instances and connections highlighted
+(returns included) and its stages listed in the side panel.</p>
 <p>You can reach a path from wherever the question comes up: <strong>Show path</strong> on a finding, the
 <em>Paths</em> column of the Queues, Buffer pools and ComQueue tables, and <em>Paths through this instance</em> in the
 topology side panel.</p>

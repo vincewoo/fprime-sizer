@@ -193,14 +193,14 @@ tr.flash td { background: var(--surface-2); }
 .lane-wrap { overflow-x: auto; padding: 4px 2px 8px; margin-top: 12px; }
 .lane { display: grid; row-gap: 6px; min-width: max-content; }
 .lane .offin, .lane .offout { display: flex; flex-direction: column; gap: 3px; min-height: 20px; min-width: 0; }
-.lane .offin { grid-row: 1; justify-content: flex-end; }
-.lane .offout { grid-row: 3; justify-content: flex-start; }
+.lane .offin { grid-row: var(--r-in, 1); justify-content: flex-end; }
+.lane .offout { grid-row: var(--r-out, 3); justify-content: flex-start; }
 .p-chip { all: unset; box-sizing: border-box; font-size: 11.5px; border: 1px dashed var(--neutral-edge); border-radius: 999px; padding: 1px 8px; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; background: var(--surface-1); }
 .p-chip b { color: var(--text-primary); font-weight: 500; }
 button.p-chip { cursor: pointer; border-style: solid; border-color: var(--series-1); color: var(--text-primary); }
 button.p-chip:hover { background: var(--node-active); }
 button.p-chip:focus-visible { outline: 2px solid var(--series-1); }
-.stage { grid-row: 2; border: 1.5px solid var(--neutral-edge); border-radius: 9px; background: var(--node-passive); padding: 8px 10px; min-width: 0; font-size: 12px; }
+.stage { grid-row: var(--r-stage, 2); border: 1.5px solid var(--neutral-edge); border-radius: 9px; background: var(--node-passive); padding: 8px 10px; min-width: 0; font-size: 12px; }
 .stage.active { background: var(--node-active); border-color: var(--series-1); }
 .stage.queued { background: var(--node-queued); border-color: var(--series-3); }
 .stage.sev-warning { border-color: var(--status-warning); border-width: 3px; }
@@ -215,7 +215,7 @@ button.p-chip:focus-visible { outline: 2px solid var(--series-1); }
 .stage .ubar { width: 100%; margin: 3px 0 1px; }
 .stage .flag { display: flex; gap: 5px; align-items: baseline; margin-top: 4px; font-size: 11.5px; }
 .stage .flag .sev-dot { transform: translateY(1px); }
-.p-link { grid-row: 2; display: flex; flex-direction: column; justify-content: center; text-align: center; padding: 0 6px; font-size: 11px; min-width: 0; }
+.p-link { grid-row: var(--r-stage, 2); display: flex; flex-direction: column; justify-content: center; text-align: center; padding: 0 6px; font-size: 11px; min-width: 0; }
 .p-link .ports { overflow-wrap: anywhere; line-height: 1.25; }
 .p-link .arrow { height: 0; border-top: 2px solid var(--neutral-edge); position: relative; margin: 5px 6px 4px 0; }
 .p-link .arrow::after { content: ""; position: absolute; right: -8px; top: -6px; border: 5px solid transparent; border-left: 8px solid var(--neutral-edge); }
@@ -226,6 +226,34 @@ button.p-chip:focus-visible { outline: 2px solid var(--series-1); }
 .full.assert { background: var(--status-critical); border-color: var(--status-critical); color: #fff; }
 .p-legend { display: flex; flex-wrap: wrap; gap: 14px; color: var(--text-secondary); font-size: 12px; margin-top: 8px; align-items: center; }
 .p-legend .line { width: 20px; height: 0; border-top-width: 2px; border-top-style: solid; display: inline-block; vertical-align: middle; margin-right: 4px; }
+.p-tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 13px; }
+.p-tools label { display: inline-flex; gap: 5px; align-items: center; }
+.p-track { height: 20px; border-radius: 10px; padding: 2px 10px; font-size: 11px; line-height: 16px; white-space: nowrap; overflow: clip; text-overflow: ellipsis; align-self: end; }
+/* Labels of long bars and return lines stay in view while the lane scrolls (overflow: clip keeps the lane the scroller). */
+.p-track > span, .p-ret > span { position: sticky; left: 18px; }
+.p-track.pool { background: var(--series-2); color: #fff; }
+.p-track.own { background: var(--surface-2); color: var(--text-secondary); box-shadow: inset 0 0 0 1px var(--neutral-edge); }
+.p-track.lg { display: inline-block; height: auto; padding: 0 8px; line-height: 16px; vertical-align: middle; }
+.p-ret { align-self: start; position: relative; height: 22px; margin-top: 8px; border-top: 2px dashed var(--series-2); font-size: 11px; color: var(--text-secondary); text-align: center; white-space: nowrap; overflow: clip; text-overflow: ellipsis; padding: 3px 6px 0 14px; min-width: 0; text-align: left; }
+.p-ret.own { border-top-color: var(--neutral-edge); }
+.p-ret.broken { border-top-color: var(--status-critical); color: var(--status-critical); }
+.p-ret::before { content: ""; position: absolute; left: 0; top: -7px; border: 5px solid transparent; border-right: 8px solid var(--series-2); border-left: 0; }
+.p-ret.own::before { border-right-color: var(--neutral-edge); }
+.p-ret.broken::before { border-right-color: var(--status-critical); }
+.p-ret b { color: var(--text-primary); font-weight: 500; }
+.p-budgets { display: grid; gap: 8px; margin-top: 12px; }
+.p-budget { display: grid; grid-template-columns: 200px minmax(0, 1fr) 230px; gap: 12px; align-items: center; }
+.p-budget .fg { color: var(--text-primary); }
+.p-budget .bar { position: relative; height: 20px; background: var(--surface-2); border-radius: 4px; display: flex; }
+.p-budget .seg { height: 100%; min-width: 3px; color: #fff; font-size: 11px; line-height: 20px; padding-left: 4px; white-space: nowrap; overflow: hidden; border-right: 2px solid var(--surface-1); }
+.p-budget .seg:first-child { border-radius: 4px 0 0 4px; }
+.p-budget .seg.other { background: repeating-linear-gradient(45deg, var(--neutral-edge) 0 4px, var(--surface-2) 4px 8px); color: var(--text-primary); }
+.p-budget .cap { position: absolute; top: -4px; bottom: -4px; width: 0; border-left: 2px solid var(--text-primary); }
+.p-panel-stages { padding-left: 22px; margin: 8px 0 12px; }
+.p-panel-stages li { margin: 2px 0; }
+.linkish { all: unset; cursor: pointer; color: var(--series-1); overflow-wrap: anywhere; }
+.linkish:hover { text-decoration: underline; }
+.linkish:focus-visible { outline: 2px solid var(--series-1); }
 .p-below { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; margin-top: 16px; }
 .p-below h3 { margin-top: 0; }
 .p-fstages { margin: 8px 0 -6px; }
@@ -240,4 +268,5 @@ button.p-chip:focus-visible { outline: 2px solid var(--series-1); }
   .finding { grid-template-columns: 1fr; }
   .finding .cs { text-align: left; }
   .paths-layout { grid-template-columns: 1fr; }
+  .p-budget { grid-template-columns: 1fr; }
 }

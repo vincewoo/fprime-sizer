@@ -136,3 +136,62 @@ def test_ref_buffer_holds_match_in_flight_bound(ref_result):
                 stores[s["instance"]] = sum(h["n"] for h in s.get("holds", []))
         item = next(i for i in ref_result.items if i.category == "buffer-pool" and i.target == pool)
         assert sum(stores.values()) == item.extra["requests"][alloc]["held"] == ps[0]["held_total"]
+
+
+# --------------------------------------------------------------------------- buffer tracks and returns
+
+
+def ports(result, via):
+    cs = result.deployment.connections
+    return [f"{cs[i].src.split('.')[-1]}.{cs[i].src_port}" for i in via]
+
+
+def test_mini_tracks(mini_deployment):
+    r = analyze(mini_deployment)
+    up = by_title(r)[("uplink", "driver → consumer")]
+    (t,) = up["tracks"]
+    assert (t["from"], t["to"], t["owner"], t["pool"], t["size"]) == (0, 1, "Deploy.driver", "Deploy.pool", 1024)
+    # the consumer hands it back to the driver, which deallocates it
+    assert ports(r, t["return"]["via"]) == ["consumer.dataReturnOut", "driver.deallocate"]
+    assert t["return"]["complete"] and t["return"]["to"] == "Deploy.pool"
+    assert t["holds"] == [{"stage": 0, "n": 1, "what": "allocated"}, {"stage": 1, "n": 3, "what": "queue"}]
+    # 4 held; no bin fits the 1024 B request
+    assert t["budget"] == {"held": 4, "fits": 0, "pool_total": 6}
+    # a ComQueue packet carries no buffer to track
+    assert by_title(r)[("downlink", "tlm → comQueue comPacketQueueIn[0]")]["tracks"] == []
+
+
+@needs_ref
+def test_ref_uplink_hands_off_at_the_accumulator(ref_result):
+    up = by_title(ref_result)[("uplink", "comDriver → fileUplink")]
+    assert [(t["from"], t["to"], t["owner"]) for t in up["tracks"]] == [
+        (0, 2, "Ref.comDriver"), (2, 6, "ComCcsds.frameAccumulator")]
+    read, frame = up["tracks"]
+    assert ports(ref_result, read["return"]["via"]) == [
+        "frameAccumulator.dataReturnOut", "comStub.drvReceiveReturnOut", "comDriver.deallocate"]
+    assert ports(ref_result, frame["return"]["via"]) == [
+        "fileUplink.bufferSendOut", "fprimeRouter.dataReturnOut", "spacePacketDeframer.dataReturnOut",
+        "tcDeframer.dataReturnOut", "frameAccumulator.bufferDeallocate"]
+    assert frame["budget"]["held"] == 11  # the accumulator's buffer + a full fileUplink queue
+
+
+@needs_ref
+def test_ref_downlink_owners(ref_result):
+    down = by_title(ref_result)[("downlink", "tlmSend → comQueue comPacketQueueIn[1] → comDriver")]
+    assert [(t["from"], t["to"], t["owner"].split(".")[-1], t["pool"]) for t in down["tracks"]] == [
+        (1, 2, "comQueue", None), (2, 3, "spacePacketFramer", "ComCcsds.commsBufferManager"),
+        (3, 4, "aggregator", None), (4, 6, "framer", None)]
+    # the driver sends synchronously: comStub returns the framer's buffer
+    last = down["tracks"][-1]["return"]
+    assert last["start"] == 5 and ports(ref_result, last["via"]) == ["comStub.dataReturnOut"]
+
+
+@needs_ref
+def test_ref_every_buffer_returns(ref_result):
+    for p in ref_result.paths:
+        for t in p["tracks"]:
+            assert t["return"]["complete"], (p["title"], t["owner"])
+    sg1 = by_title(ref_result)[("buffer", "dpMgr → SG1")]
+    assert ports(ref_result, sg1["tracks"][0]["return"]["via"]) == [
+        "SG1.productSendOut", "dpMgr.productSendOut", "dpBufferAccumulator.bufferSendOutDrain",
+        "dpWriter.deallocBufferSendOut", "dpBufferAccumulator.bufferSendOutReturn"]
