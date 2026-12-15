@@ -65,6 +65,16 @@
   <section id="tab-paths" class="tab">
     <div class="paths-layout">
       <aside class="card paths-rail">
+        <details class="p-trace" id="p-trace"><summary>Trace your own</summary>
+          <div class="p-trace-form">
+            <input id="t-start" list="t-insts" placeholder="Start instance…" aria-label="Start instance" autocomplete="off"><datalist id="t-insts"></datalist>
+            <select id="t-dir" aria-label="Direction"><option value="down">↓ downstream</option><option value="up">↑ upstream</option></select>
+            <div class="t-kinds"><label><input type="checkbox" id="t-b" checked> buffers</label> <label><input type="checkbox" id="t-a" checked> async</label> <label><input type="checkbox" id="t-s"> sync</label></div>
+            <button class="btn" id="t-go">Trace</button>
+            <div class="small">Follows the wiring only, up to 8 hops; stops at buffer managers.</div>
+            <div class="small" id="t-msg" role="status"></div>
+          </div>
+        </details>
         <input type="search" id="p-filter" placeholder="Filter paths or instances…" aria-label="Filter paths">
         <div class="small" id="p-count"></div>
         <div id="p-list" role="list"></div>

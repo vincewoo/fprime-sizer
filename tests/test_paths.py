@@ -30,6 +30,8 @@ def test_mini_paths(mini_deployment):
         ("downlink", "tlm → comQueue comPacketQueueIn[0]"),
         ("downlink", "w1 → comQueue comPacketQueueIn[1]"),
         ("buffer", "driver → consumer"),
+        ("rategroup", "rg1 → tlm"),
+        ("rategroup", "rg2 → health"),
     }
     ids = [p["id"] for p in r.paths]
     assert len(ids) == len(set(ids))
@@ -195,3 +197,37 @@ def test_ref_every_buffer_returns(ref_result):
     assert ports(ref_result, sg1["tracks"][0]["return"]["via"]) == [
         "SG1.productSendOut", "dpMgr.productSendOut", "dpBufferAccumulator.bufferSendOutDrain",
         "dpWriter.deallocBufferSendOut", "dpBufferAccumulator.bufferSendOutReturn"]
+
+
+def test_mini_rate_groups(mini_deployment):
+    r = analyze(mini_deployment)
+    rg = by_title(r)[("rategroup", "rg1 → tlm")]
+    assert rg["listed"] is True and rg["members"] == 1 and rg["group"] == "Rate groups"
+    assert rg["stages"][-1]["member"] == {"order": 0, "of": 1}
+    assert "rate_group" in next(s for s in rg["stages"] if s["instance"].endswith("rg1"))
+    assert not [p for p in r.paths if p["kind"] == "message"]  # the only async data is on the buffer paths
+
+
+@needs_ref
+def test_ref_message_loop(ref_result):
+    msgs = [p for p in ref_result.paths if p["kind"] == "message"]
+    loop = next(p for p in msgs if names(p) == ["Ref.cmdSeq", "CdhCore.cmdDisp"])
+    c = ref_result.deployment.connections[loop["loop"]["via"]]
+    assert (c.src, c.src_port, c.dst, c.dst_port) == ("CdhCore.cmdDisp", "seqCmdStatus", "Ref.cmdSeq", "cmdResponseIn")
+    assert loop["loop"]["to"] == 0
+    # messages already on a link or buffer path are not repeated
+    covered = {s["via"] for p in ref_result.paths if p["kind"] in ("uplink", "downlink", "buffer") for s in p["stages"]}
+    assert not (covered & {s["via"] for p in msgs for s in p["stages"]}) - {None}
+
+
+@needs_ref
+def test_ref_rate_groups(ref_result):
+    rgs = [p for p in ref_result.paths if p["kind"] == "rategroup"]
+    listed = [p for p in rgs if p["listed"]]
+    assert sorted(p["subject"] for p in listed) == ["Ref.rateGroup1Comp", "Ref.rateGroup2Comp", "Ref.rateGroup3Comp"]
+    for p in listed:  # the listed entry is the worst member path of its rate group
+        assert p["worst"] == max(q["worst"] for q in rgs if q["root"] == p["root"])
+    rg1 = sorted((p for p in rgs if p["subject"] == "Ref.rateGroup1Comp"), key=lambda p: p["stages"][-1]["member"]["order"])
+    assert [p["stages"][-1]["instance"] for p in rg1][:2] == ["Ref.SG1", "Ref.SG2"]
+    assert names(rg1[0])[:2] == ["Ref.rateGroupDriverComp", "Ref.rateGroup1Comp"]
+    assert len(rg1[0]["branches"]) == len(rg1) - 1

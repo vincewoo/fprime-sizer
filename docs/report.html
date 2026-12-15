@@ -103,7 +103,15 @@ left groups the paths, worst finding first:</p>
   <li><strong>Buffers from <em>pool</em></strong>: for each client of a buffer pool, every route its buffers can take and how
   many each stage can hold. These are the routes the in-flight bound (<code>B003</code>) and <code>Q005</code> add up, so the
   numbers match the Buffer pools tab.</li>
+  <li><strong>Messages</strong>: chains of async messages that are on none of the paths above, from instance to instance
+  until they end or come back. A ↻ line under the cards marks a message back to an earlier stage, such as the command
+  sequencer sending a command and the dispatcher answering it.</li>
+  <li><strong>Rate groups</strong>: one entry per rate group, at its rate. Each path runs from the rate group driver
+  through the rate group to one member, in calling order; the entry opens the member with the worst finding, and the
+  ⑂ chips switch to the other members.</li>
 </ul>
+<p>With <code>--baseline</code>, a <span class="chip">New</span> or <span class="chip">Worse</span> mark on a path in the
+list and on a finding in a card shows what changed since the earlier report.</p>
 <p>A card shows only what matters on that path: what the stage allocates and from which pool, how many buffers it holds,
 its ComQueue entry or message queue (with the needed vs current bar), and the findings that concern it. Findings on a
 pool appear on the stages that allocate from it, and findings on a ComQueue entry only on the paths through that entry.
@@ -127,6 +135,13 @@ in the topology.</p>
 </ul>
 <p><strong>Show in topology</strong> switches to the graph with the path's instances and connections highlighted
 (returns included) and its stages listed in the side panel.</p>
+<p><strong>Trace your own</strong>, at the top of the list, walks the wiring from any instance: downstream to where its
+output goes, or upstream to where its input comes from, following any mix of buffer, async and sync connections. It
+uses a component's buffer forwards where the tool found them, stops at buffer managers and after 8 hops, and lists up to
+40 routes. It is a plain wiring trace: no buffer bars, returns or budgets. <strong>Trace from here</strong> in the
+topology side panel starts one from that instance, and <strong>Copy link</strong> on a trace gives a link that traces it
+again.</p>
+<p>In a window narrower than 900 px the stages run top to bottom, and the buffer bars and returns are left out.</p>
 <p>You can reach a path from wherever the question comes up: <strong>Show path</strong> on a finding, the
 <em>Paths</em> column of the Queues, Buffer pools and ComQueue tables, and <em>Paths through this instance</em> in the
 topology side panel.</p>

@@ -8,6 +8,9 @@ each one. Three kinds are built:
 * ``downlink``: from each source of a ComQueue entry, through the ComQueue and on along the link's data ports to
   the driver that sends the bytes.
 * ``uplink``: from each driver's received-data output, along the data ports to wherever the data ends up.
+* ``message``: chains of async messages (no buffers, no rate group calls) not already on one of the paths above,
+  from instance to instance until they end or loop back (a command sent and its response).
+* ``rategroup``: a rate group driver, the rate group, and one member; one path per member, the first one listed.
 
 Each path also gets its buffer **tracks**: which buffer is travelling along which stretch of the path (one
 allocated from a pool, or an instance's own), where it is handed back, the connections it is returned on, and, for
@@ -198,6 +201,69 @@ class _Builder:
                 stages = [self.stage(self.dep.instances[driver], None)] + [self.stage(n, rc) for rc, n in route]
                 self.add("uplink", "Uplink", f"{_short(driver)} → {_short(route[-1][1].name)}", driver, driver, stages)
 
+    def message_paths(self) -> None:
+        covered = {s["via"] for p in self.paths for s in p["stages"] if s["via"] is not None}
+
+        def msg(c: Connection) -> bool:
+            return (c.dst_kind == "async" and not c.pattern and not c.carries_buffer and c.port_type not in ("Svc.Sched", "Svc.Cycle")
+                    and c.src in self.dep.instances and c.dst in self.dep.instances)
+
+        conns = [c for c in self.dep.connections if msg(c)]
+        targets = {c.dst for c in conns}
+        # Chains start where nothing sends to the source, then at whatever is left (loops have no start).
+        order = [c for c in conns if c.src not in targets] + [c for c in conns if c.src in targets]
+        for c0 in order:
+            if self.conn_index[id(c0)] in covered:
+                continue
+            start = self.dep.instances[c0.src]
+            routes: list[tuple[list[tuple[Connection, Instance]], Optional[Connection]]] = []
+
+            def go(route: list, seen: list[str], nxt: list[Connection], routes: list = routes) -> None:
+                if len(routes) >= MAX_PATHS_PER_ROOT:
+                    return
+                if not nxt or len(route) >= MAX_DEPTH:
+                    routes.append((route, None))
+                    return
+                for c in nxt:
+                    if c.dst in seen:
+                        routes.append((route, c))  # loops back to an earlier stage
+                    else:
+                        dst = self.dep.instances[c.dst]
+                        go(route + [(c, dst)], seen + [c.dst], [x for x in self.dep.connections_from(c.dst) if msg(x)])
+
+            go([], [start.name], [c0])
+            for route, loop in routes:
+                if not route:
+                    continue
+                stages = [self.stage(start, None)] + [self.stage(n, rc) for rc, n in route]
+                for st in stages:
+                    if st["via"] is not None:
+                        covered.add(st["via"])
+                names = [st["instance"] for st in stages]
+                title = f"{_short(start.name)} → {_short(names[-1])}"
+                extra: dict[str, Any] = {}
+                if loop is not None:
+                    covered.add(self.conn_index[id(loop)])
+                    extra["loop"] = {"via": self.conn_index[id(loop)], "to": names.index(loop.dst)}
+                    title += f" ↻ {_short(loop.dst)}"
+                self.add("message", "Messages", title, start.name, f"{start.name}:{c0.src_port}", stages, **extra)
+
+    def rategroup_paths(self) -> None:
+        for rg in self.dep.rate_groups:
+            inst = self.dep.instances.get(rg.instance)
+            if inst is None:
+                continue
+            into = [c for c in self.dep.connections_into(rg.instance, "CycleIn") if c.src in self.dep.instances]
+            head = ([self.stage(self.dep.instances[into[0].src], None), self.stage(inst, into[0])] if into else [self.stage(inst, None)])
+            head[-1]["rate_group"] = {"rate_hz": rg.rate_hz, "divider": rg.divider, "priority": rg.priority, "assumed": self.dep.base_rate_assumed}
+            calls = sorted((c for c in self.dep.connections_from(rg.instance, "RateGroupMemberOut") if c.dst in self.dep.instances),
+                           key=lambda c: c.src_index or 0)
+            for i, c in enumerate(calls):
+                member = {**self.stage(self.dep.instances[c.dst], c), "member": {"order": i, "of": len(calls)}}
+                rate = f" @ {rg.rate_hz:g} Hz" if rg.rate_hz and not self.dep.base_rate_assumed else ""
+                self.add("rategroup", "Rate groups", f"{_short(rg.instance)} → {_short(c.dst)}", rg.instance, rg.instance,
+                         [dict(x) for x in head] + [member], listed=i == 0, label=f"{_short(rg.instance)}{rate}", members=len(calls))
+
     # ------------------------------------------------------------------ cross references
     def attach_findings(self, findings: list[Finding]) -> None:
         """Findings about a stage of the path, each with the stage numbers it concerns.
@@ -386,11 +452,19 @@ class _Builder:
         self.uplink_paths()
         self.downlink_paths()
         self.buffer_paths()
+        self.message_paths()  # after the others: only messages they don't already show
+        self.rategroup_paths()
         self.attach_tracks()
         self.attach_findings(self.an.r.findings)
         self.attach_branches()
-        order = {"uplink": 0, "downlink": 1, "buffer": 2}
+        order = {"uplink": 0, "downlink": 1, "buffer": 2, "message": 3, "rategroup": 4}
         self.paths.sort(key=lambda p: (order[p["kind"]], p["group"], -p["worst"], p["title"]))
+        # A rate group is one entry in the list: its worst member path stands for it, the rest are its branches.
+        seen: set[str] = set()
+        for p in self.paths:
+            if p["kind"] == "rategroup":
+                p["listed"] = p["root"] not in seen
+                seen.add(p["root"])
         return self.paths
 
 

@@ -259,6 +259,18 @@ button.p-chip:focus-visible { outline: 2px solid var(--series-1); }
 .p-fstages { margin: 8px 0 -6px; }
 .p-links { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
 .p-links .btn { text-align: left; }
+.p-trace { margin-bottom: 10px; border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; font-size: 13px; }
+.p-trace summary { cursor: pointer; font-weight: 600; }
+.p-trace-form { display: grid; gap: 6px; margin-top: 6px; }
+.p-trace-form input:not([type]), .p-trace-form select { width: 100%; box-sizing: border-box; background: var(--surface-1); color: var(--text-primary); border: 1px solid var(--border); border-radius: 6px; padding: 4px 6px; font: inherit; }
+.t-kinds { display: flex; gap: 10px; flex-wrap: wrap; }
+.t-kinds label { display: inline-flex; gap: 4px; align-items: center; }
+.p-trace-here { margin-top: 8px; }
+.p-chip.p-hidden { display: none; }
+.p-ret.loop { border-top-color: var(--series-3); }
+.p-ret.loop::before { border-right-color: var(--series-3); }
+.p-narrow { display: none; }
+.p-table { overflow-x: auto; }
 .stage.flash { outline: 3px solid transparent; outline-offset: 2px; animation: flash 2s ease-out; }
 
 @media (max-width: 900px) {
@@ -268,5 +280,19 @@ button.p-chip:focus-visible { outline: 2px solid var(--series-1); }
   .finding { grid-template-columns: 1fr; }
   .finding .cs { text-align: left; }
   .paths-layout { grid-template-columns: 1fr; }
+  #p-list { max-height: 260px; overflow-y: auto; }
   .p-budget { grid-template-columns: 1fr; }
+  /* The lane runs top to bottom: the DOM is already in flow order (link, inputs, stage, outputs). */
+  .lane { display: flex; flex-direction: column; min-width: 0; row-gap: 4px; }
+  .lane-wrap { overflow-x: visible; }
+  .lane .p-track, .lane .p-ret:not(.loop) { display: none; }
+  .lane .p-ret.loop { margin-top: 2px; }
+  .lane .offin, .lane .offout { min-height: 0; }
+  .p-link { flex-direction: row; align-items: center; justify-content: flex-start; gap: 10px; text-align: left; padding: 4px 0 4px 18px; }
+  .p-link .arrow { order: -1; width: 0; height: 26px; border-top: none; border-left: 2px solid var(--neutral-edge); margin: 0 4px 8px; }
+  .p-link .arrow::after { right: auto; left: -6px; top: auto; bottom: -8px; border: 5px solid transparent; border-top: 8px solid var(--neutral-edge); border-bottom: 0; }
+  .p-link.async .arrow { border-top: none; border-left: 3px solid var(--series-1); }
+  .p-link.async .arrow::after { border-left-color: transparent; border-top-color: var(--series-1); top: auto; left: -6.5px; }
+  .p-narrow { display: block; }
+  .p-legend .line { display: none; }
 }

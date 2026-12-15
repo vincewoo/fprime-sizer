@@ -1,6 +1,6 @@
 # Design: a "Paths" view for the HTML report
 
-Status: phases 1 and 2 built (`src/fprime_sizer/paths.py`, the Paths tab in the report). Phase 3 is still a proposal.
+Status: phases 1 to 3 built (`src/fprime_sizer/paths.py`, the Paths tab in the report).
 
 What phase 1 does differently from the text below:
 
@@ -26,7 +26,24 @@ What phase 2 does differently:
   another port (a data product producer's `productSendOut`).
 - The budget strip is drawn per pool track, so the uplink shows the driver's read buffer and the frame buffer
   separately. On buffer paths it adds the allocator's other routes, to match B003.
-- "Uplink paths from `_receive_chain`" was already covered by phase 1's data walk. Mockup: [`mockup.html`](mockup.html), static and hand-written from the data in
+- "Uplink paths from `_receive_chain`" was already covered by phase 1's data walk.
+
+What phase 3 does differently:
+
+- Message chains are only the async messages that no uplink, downlink or buffer path already shows, and they skip
+  rate group and cycle ports. A chain that comes back to an earlier stage ends there with a `loop` (the connection and
+  the stage it returns to), drawn as a ↻ line under the cards, instead of being cut at the depth limit.
+- Rate groups are one path per member (driver → rate group → member), all sharing a root. Only one of them is
+  `listed`: after sorting, the member path with the worst finding. The list shows it as the rate group at its rate;
+  the other members are its ⑂ branches, three at a time and then a "more members" chip.
+- Trace your own uses `knowledge.DATA_FLOWS` as well as the C++ forwards (the JSON now carries `data_flows`), so an
+  upstream trace to FileUplink does not cross from the downlink into the uplink at ComStub. A trace's link
+  (`#paths/trace:<dir>:<follow>:<start>:<n>`) runs the trace again; "Trace from here" in the topology side panel starts
+  one. Depth limit 8, 40 routes.
+- Baseline marks: a New or Worse badge on each finding flag in the cards, and one on a list entry when any finding on
+  the path (or on any member of a rate group) is new or worse.
+- Narrow layout (under 900 px): the lane is a column and the arrows point down; the buffer bars and returns are hidden
+  (with a note), but a ↻ loop line still shows. Mockup: [`mockup.html`](mockup.html), static and hand-written from the data in
 `examples/ref-undersized-report.html`. Open it in a browser.
 
 ## Problem
