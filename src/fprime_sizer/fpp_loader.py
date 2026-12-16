@@ -167,27 +167,72 @@ class _Loader:
             file = file[len("file://"):]
         if not file:
             return None
-        short = name.split(".")[-1]
-        pat = re.compile(r"^\s*(?:dictionary\s+)?constant\s+" + re.escape(short) + r"\s*=\s*([^\n#@]+?)\s*(?:(?:#|@<).*)?$", re.M)
-
-        def defn(path: Path) -> Optional[tuple[str, int]]:
-            try:
-                text = path.read_text(errors="ignore")
-            except OSError:
-                return None
-            m = pat.search(text)
-            return (m.group(1), text.count("\n", 0, m.start()) + 1) if m else None
-
-        here = defn(Path(file))
+        qn = getattr(sym, "qualified_name", None) or name.replace("::", ".")
+        here = self.constant_defs(Path(file)).get(qn)
         src: dict[str, Any] = {"kind": "fpp", "file": file, "line": here[1] if here else line, "expr": here[0] if here else "", "overrides": [], "also": []}
         cf = registry.chain_of(Path(file))
         if cf:
             for r in reversed(cf.replaced):
-                old = defn(r.path)
+                old = self.constant_defs(r.path).get(qn)
                 if old:
                     src["overrides"].append({"file": str(r.path), "line": old[1], "expr": old[0],
                                              "value": cppexpr.evaluate(old[0], lambda n: self.lookup_int(n))})
         return src
+
+    def expr_source(self, expr: Any, registry: "config_registry.ConfigRegistry") -> Optional[dict[str, Any]]:
+        """Where an FPP expression's value comes from: the constant it names, or the expression itself."""
+        if expr is None:
+            return None
+        sym = getattr(expr, "definition", None)
+        if sym is not None and type(sym).__name__ == "Constant":
+            key = sym.qualified_name
+            src = self.constant_source(key, registry)
+            if src:
+                return {"key": key, **src}
+        try:
+            loc = expr.location
+            file, line = str(loc.uri), int(loc.line) + 1
+            if file.startswith("file://"):
+                file = file[len("file://"):]
+            text = Path(file).read_text(errors="ignore").splitlines()[line - 1]
+            return {"key": None, "kind": "fpp", "file": file, "line": line, "expr": text.split("#")[0].strip(),
+                    "overrides": [], "also": []}
+        except Exception:
+            return None
+
+    def constant_defs(self, path: Path) -> dict[str, tuple[str, int]]:
+        """{qualified name: (expression text, line)} for the constants one FPP file defines.
+
+        Module nesting is followed; constants inside other blocks are skipped. Cached per file.
+        """
+        cache = self.__dict__.setdefault("_defs_cache", {})
+        if path in cache:
+            return cache[path]
+        try:
+            raw = path.read_text(errors="ignore")
+        except OSError:
+            cache[path] = {}
+            return cache[path]
+        # blank out comments and annotations, keeping offsets (and so line numbers)
+        text = re.sub(r"[#@][^\n]*", lambda m: " " * len(m.group(0)), raw)
+        stack: list[Optional[str]] = []
+        out: dict[str, tuple[str, int]] = {}
+        tok = re.compile(r"\bmodule\s+(\w+)\s*\{|\{|\}|\b(?:dictionary\s+)?constant\s+(\w+)\s*=\s*([^\n]*)")
+        for m in tok.finditer(text):
+            if m.group(1):
+                stack.append(m.group(1))
+            elif m.group(0) == "{":
+                stack.append(None)
+            elif m.group(0) == "}":
+                if stack:
+                    stack.pop()
+            elif m.group(2) and all(stack):
+                out[".".join([*stack, m.group(2)])] = (m.group(3).strip(), text.count("\n", 0, m.start()) + 1)
+        cache[path] = out
+        return out
+
+    def config_constants(self, path: Path) -> list[str]:
+        return list(self.constant_defs(path))
 
     def _enum_count(self, name: str) -> Optional[int]:
         try:
@@ -321,6 +366,34 @@ class _Loader:
         return "unknown", None, None
 
 
+# Framework namespaces: naming one of them says nothing about which configuration a deployment uses.
+_NAMESPACES = {"Fw", "Svc", "Os", "Drv", "Utils", "CFDP", "Ccsds", "Components", "Ports"}
+
+
+def _owner_word(qualified: str) -> str:
+    """The name that identifies a constant's configuration: ``CdhCoreConfig`` for ``CdhCoreConfig.QueueSizes.x``,
+    ``AsmFramerCfg`` for ``Svc.AsmFramerCfg.MaxFrameSize``, the constant itself for a top-level one."""
+    parts = qualified.split(".")
+    return next((p for p in parts[:-1] if p not in _NAMESPACES), parts[-1])
+
+
+def _read_fpp_code(path: Path) -> str:
+    try:
+        return re.sub(r"[#@][^\n]*", "", path.read_text(errors="ignore"))
+    except OSError:
+        return ""
+
+
+def _displayed(src: dict[str, Any], layout: ProjectLayout) -> dict[str, Any]:
+    """Add short ``display`` paths to a value source (idempotent)."""
+    if "display" not in src:
+        src["display"] = display_path(src["file"], layout)
+        for o in src.get("overrides", []):
+            o["display"] = display_path(o["file"], layout)
+        src["also"] = [display_path(a, layout) for a in src.get("also", [])]
+    return src
+
+
 def load(layout: ProjectLayout, topology: Optional[str] = None, excludes: Iterable[str] = (), extra_fpp: Iterable[str] = (),
          prune_unused: bool = True) -> Deployment:
     fpp = _import_fpp()
@@ -393,10 +466,7 @@ def load(layout: ProjectLayout, topology: Optional[str] = None, excludes: Iterab
         if k in header_sources:
             dep.config_sources[k] = header_sources[k]
     for k, src in dep.config_sources.items():
-        src["display"] = display_path(src["file"], layout)
-        for o in src.get("overrides", []):
-            o["display"] = display_path(o["file"], layout)
-        src["also"] = [display_path(a, layout) for a in src.get("also", [])]
+        _displayed(src, layout)
         if src["also"]:
             dep.notes.append(f"{k} is defined in more than one configuration header the build uses: {src['display']} and "
                              f"{', '.join(src['also'])}. The analysis uses {src['display']}; check which one the build includes.")
@@ -427,6 +497,7 @@ def load(layout: ProjectLayout, topology: Optional[str] = None, excludes: Iterab
 
     # ---------------------------------------------------------------- instances
     forwards_cache: dict[str, dict[str, list[str]]] = {}
+    inst_files: set[Path] = set()
     for ci in top.component_instance_map:
         comp = ci.component
         kind = _enum_name(comp.node.kind) if comp is not None else "passive"
@@ -447,6 +518,15 @@ def load(layout: ProjectLayout, topology: Optional[str] = None, excludes: Iterab
             inst.location = ci.node.location.display
         except Exception:
             pass
+        for node in (ci.node, getattr(getattr(comp, "symbol", None), "definition", None) if comp is not None else None):
+            try:
+                inst_files.add(Path(str(node.location.uri).replace("file://", "")).resolve())
+            except Exception:
+                pass
+        for attr in ("queue_size", "stack_size", "priority", "cpu", "base_id"):
+            src = ld.expr_source(getattr(ci.node, attr, None), registry)
+            if src:
+                inst.size_sources[attr] = src
         for spec in ci.node.init_specs:
             v = spec.phase.resolved_value
             phase = str(getattr(v, "value", ("phase",))[0]) if v is not None else "phase"
@@ -455,6 +535,43 @@ def load(layout: ProjectLayout, topology: Optional[str] = None, excludes: Iterab
             _fill_component(ld, inst, comp, enum_size, index_size, chan_id_size, opcode_size)
             inst.settings["buffer_forwards"] = _buffer_forwards(ld, comp, forwards_cache)
         dep.instances[qn] = inst
+        for src in inst.size_sources.values():
+            _displayed(src, layout)
+            key = src.get("key")
+            if key and key not in dep.config_sources:
+                v = ld.lookup_int(key)
+                if v is not None:
+                    dep.constants[key] = v
+                    dep.config_sources[key] = {k: v2 for k, v2 in src.items() if k != "key"}
+
+    # Every integer constant of the configuration .fpp files the deployment is built with: framework, library,
+    # subtopology (e.g. CdhCoreConfig.QueueSizes.*) and project configuration, after overrides.
+    cfg_files = [f for f in files if f.suffix == ".fpp" and registry.chain_of(f) is not None]
+    if not from_build:
+        # The source tree also holds config for what the deployment does not use (other subtopologies, unused
+        # framework features). Keep a file that defines a constant already sizing something, or whose top-level
+        # module (or constant) the files defining the deployment's instances, or its own files, name.
+        dep_dir = layout.deployment_dir.resolve()
+        relevant = [f for f in files if f in inst_files or dep_dir in f.parents]
+        words = set(re.findall(r"\b[A-Za-z_]\w*\b", "\n".join(_read_fpp_code(f) for f in relevant)
+                               + "\n".join(c for i in dep.instances.values() for c in i.phase_code.values())))
+        cfg_files = [f for f in cfg_files
+                     if any(n in dep.constants or _owner_word(n) in words for n in ld.config_constants(f))]
+    for f in cfg_files:
+        for name in ld.config_constants(f):
+            if name in dep.constants:
+                continue
+            v = ld.lookup_int(name)
+            src = ld.constant_source(name, registry) if v is not None else None
+            if src and Path(src["file"]).resolve() == f.resolve():
+                dep.constants[name] = v
+                dep.config_sources[name] = _displayed(src, layout)
+
+    dep.config_modules = [
+        {"dir": display_path(m["dir"], layout), "tier": m["tier"], "how": m["how"],
+         "files": [{"name": f["name"], "display": display_path(f["path"], layout), "override": f["override"], "used": f["used"],
+                    "replaced_by": f["replaced_by"] and display_path(f["replaced_by"], layout)} for f in m["files"]]}
+        for m in registry.by_module()]
 
     # ---------------------------------------------------------------- connections
     from_nums = _safe_map(lambda: top.from_port_number_map)

@@ -192,7 +192,17 @@ timing checks are skipped.</p>
 <p><strong>Framework tables and buffer limits</strong> compares each framework table with what the deployment needs:
 dispatch table entries against opcodes, sequencer slots against command sources, TlmChan buckets against channels,
 PrmDb entries against parameters, and each <code>FW_*_BUFFER_MAX_SIZE</code> against the largest payload.
-<strong>Configuration values</strong> lists every constant the analysis read, the file and line the build takes it from (after <code>CONFIGURATION_OVERRIDES</code>), its expression, and the defaults it overrides with their values. The tables above show the same location next to each setting.</p>
+<strong>Configuration values</strong> lists every constant of the configuration files the deployment uses: framework
+constants, C++ header values, subtopology configs (<code>CdhCoreConfig.QueueSizes.*</code>, <code>ComCcsdsConfig.BuffMgr.*</code>, …)
+and project configs. Each shows the file and line the build takes it from (after <code>CONFIGURATION_OVERRIDES</code>), its
+expression, and the defaults it overrides with their values. Rows are grouped by defining file, project files first. Type
+in the filter box to search by name, file or value (every word must match), or tick <em>only values that override another
+file</em> to see just what your project changed. <strong>Configuration modules</strong> lists every
+<code>register_fprime_config</code> found, in the order the build processes them, and marks files replaced by a later
+registration: if a config directory of yours is missing there, the analysis did not find it.</p>
+<p>The Queues tab and the topology's instance panel show where each instance's queue depth, stack size, priority and CPU
+come from: the constant the instance names (e.g. a subtopology's <code>QueueSizes</code> entry) and its file and line, or the
+instance definition when it uses a literal.</p>
 
 <h2 id="assumptions">Assumptions</h2>
 <figure><img src="assets/img/about.webp" width="1280" height="800" loading="lazy" alt="Assumptions tab.">

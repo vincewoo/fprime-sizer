@@ -70,3 +70,63 @@ def test_parse_registrations_handles_relative_and_list_dir_paths(tmp_path):
         '  CONFIGURATION_OVERRIDES C.fpp\n  DEPENDS Fw_Types\n  INTERFACE)\n')
     regs = {(p.name, o) for p, o in config_registry.parse_registrations(tmp_path / "CMakeLists.txt")}
     assert regs == {("A.hpp", False), ("B.hpp", False), ("C.fpp", True)}
+
+
+def test_subtopology_instance_sizes_point_at_the_overriding_config():
+    d = _dep()
+    w = d.instances["Sub.worker"]
+    assert w.queue_size == 42  # Dep/DepConfig/SubConfig.fpp overrides the subtopology's own SubConfig.fpp (10)
+    q = w.size_sources["queue_size"]
+    assert (q["key"], q["display"], q["line"]) == ("SubConfig.QueueDepth", "Dep/DepConfig/SubConfig.fpp", 2)
+    assert [(o["display"], o["value"]) for o in q["overrides"]] == [("fprime/Svc/Sub/SubConfig/SubConfig.fpp", 10)]
+    # a literal is located at the instance definition
+    assert w.size_sources["stack_size"]["key"] is None
+    assert w.size_sources["stack_size"]["display"] == "fprime/Svc/Sub/Sub.fpp"
+    # the subtopology's config constant is listed with the other configuration values
+    assert d.constants["SubConfig.QueueDepth"] == 42
+    assert d.config_sources["SubConfig.QueueDepth"]["display"] == "Dep/DepConfig/SubConfig.fpp"
+
+
+def test_config_modules_are_listed_in_processing_order():
+    mods = _dep().config_modules
+    assert [m["tier"] for m in mods] == sorted((m["tier"] for m in mods), key=["platform", "framework", "library", "project"].index)
+    assert mods[-1]["dir"] == "Dep/DepConfig"  # closest to the deployment: processed last, wins
+    sub = next(m for m in mods if m["dir"] == "fprime/Svc/Sub/SubConfig")
+    assert sub["files"] == [{"name": "SubConfig.fpp", "display": "fprime/Svc/Sub/SubConfig/SubConfig.fpp", "override": False,
+                             "used": False, "replaced_by": "Dep/DepConfig/SubConfig.fpp"}]
+
+
+def test_constant_lookup_follows_modules(tmp_path):
+    from fprime_sizer.fpp_loader import _Loader
+
+    f = tmp_path / "C.fpp"
+    f.write_text("module C {\n  module QueueSizes {\n    constant a = 10 # q\n  }\n  module StackSizes {\n    constant a = 64 * 1024\n  }\n"
+                 "  enum E { X = 1 }\n}\nconstant TOP = 3 @< top\n")
+    defs = _Loader.constant_defs(object.__new__(_Loader), f)
+    assert defs == {"C.QueueSizes.a": ("10", 3), "C.StackSizes.a": ("64 * 1024", 6), "TOP": ("3", 10)}
+
+
+def test_registrations_through_cmake_variables_and_globs(tmp_path):
+    (tmp_path / "hdr").mkdir()
+    for n in ("A.hpp", "B.hpp"):
+        (tmp_path / "hdr" / n).write_text("")
+    (tmp_path / "C.fpp").write_text("")
+    (tmp_path / "CMakeLists.txt").write_text(
+        'set(OVR "${CMAKE_CURRENT_LIST_DIR}/C.fpp")\n'
+        'file(GLOB HDRS CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/hdr/*.hpp")\n'
+        'LIST(APPEND OVR extra/D.hpp)\n'
+        'register_fprime_config(Cfg CONFIGURATION_OVERRIDES ${OVR} HEADERS ${HDRS} "${UNKNOWN}/x.hpp" INTERFACE)\n')
+    regs = {(p.relative_to(tmp_path).as_posix(), o) for p, o in config_registry.parse_registrations(tmp_path / "CMakeLists.txt")}
+    assert regs == {("C.fpp", True), ("extra/D.hpp", True), ("hdr/A.hpp", False), ("hdr/B.hpp", False)}
+
+
+def test_deployment_outside_the_project_root_is_searched(tmp_path):
+    import shutil
+
+    root = tmp_path / "o"
+    shutil.copytree(FIXTURES / "overrides", root)
+    outside = tmp_path / "elsewhere" / "Dep"
+    shutil.move(str(root / "proj" / "Dep"), str(outside))
+    lay = discover(outside, project_root=root / "proj", fprime_root=root / "fw")
+    reg = lay.config_registry()
+    assert reg.winner("CommandDispatcherImplCfg.hpp") == (outside / "DepConfig" / "CommandDispatcherImplCfg.hpp").resolve()

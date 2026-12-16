@@ -66,6 +66,31 @@ def _config_sources(con: Console, dep) -> None:
     con.print(t)
 
 
+def _config_modules(con: Console, dep) -> None:
+    if not dep.config_modules:
+        return
+    t = Table(title="Configuration modules (build processing order)", expand=True)
+    for col in ("Module", "Tier", "Files"):
+        t.add_column(col, overflow="fold")
+    for m in dep.config_modules:
+        files = ", ".join(f["name"] + (" (override)" if f["override"] else "") + ("" if f["used"] else f" [dim]replaced by {f['replaced_by']}[/]")
+                          for f in m["files"])
+        t.add_row(m["dir"], m["tier"], files)
+    con.print(t)
+
+
+def _instance_sources(con: Console, dep) -> None:
+    rows = [(i, a, s) for i in dep.instances.values() if i.has_queue for a, s in i.size_sources.items() if a in ("queue_size", "stack_size", "priority")]
+    if not rows:
+        return
+    t = Table(title="Where active/queued instances' sizes come from", expand=True)
+    for col in ("Instance", "Setting", "Value", "Constant", "Defined at"):
+        t.add_column(col, overflow="fold")
+    for i, a, s in rows:
+        t.add_row(i.name, a, _v(getattr(i, a)), s.get("key") or "-", f"{s.get('display')}:{s.get('line')}")
+    con.print(t)
+
+
 def render(result: Result, console: Optional[Console] = None, verbose: bool = False) -> None:
     con = console or Console()
     dep = result.deployment
@@ -81,6 +106,8 @@ def render(result: Result, console: Optional[Console] = None, verbose: bool = Fa
     if verbose:
         _items(con, result)
         _config_sources(con, dep)
+        _instance_sources(con, dep)
+        _config_modules(con, dep)
     cmp = result.comparison
     con.print()
     if not result.findings:

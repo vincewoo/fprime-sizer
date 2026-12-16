@@ -210,6 +210,13 @@
     return `<div class="finding${go}"><div>${sevBadge(f.severity)}${changeBadge(i)}<div class="meta">${esc(f.rule)} · ${esc(f.category)}${f.evidence !== "static" ? " · " + esc(f.evidence) : ""}</div></div>
       <div><div class="ttl">${esc(f.title)} <span class="meta mono">${esc(f.target)}</span></div><div class="msg">${esc(f.message)}</div>${f.rationale ? `<div class="why">${esc(f.rationale)}</div>` : ""}${(f.config_refs || []).map((r) => `<div class="why where">${esc(r.key)} ${whereHTML(r)}</div>`).join("")}${hintHTML(f, (opts || {}).noPath ? null : i)}</div>${cs}</div>`;
   }
+  // Where an instance's queue size / stack size / priority comes from: the constant it names, and its file and line.
+  function sizeSrcHTML(i, attr) {
+    const s = ((instByName[i] || {}).size_sources || {})[attr];
+    if (!s) return "–";
+    const ov = (s.overrides || []).length ? ` <span class="small" title="${esc(s.overrides.map((o) => `${o.display}:${o.line} = ${o.value != null ? o.value : o.expr}`).join("\n"))}">(overrides ${s.overrides.length})</span>` : "";
+    return (s.key ? `<span class="mono small">${esc(s.key)}</span><br>` : "") + `<span class="mono small" title="${esc(s.file)}">${esc(s.display)}:${s.line}</span>${ov}`;
+  }
   // Where a config value is defined (as the F´ build resolves overrides), and what it replaced.
   function whereHTML(src, long) {
     if (!src) return "–";
@@ -339,8 +346,8 @@
   const queues = D.items.filter((i) => i.category === "queue").sort((a, b) => statusOrder[a.status] - statusOrder[b.status] || a.target.localeCompare(b.target));
   $("#queues-body").innerHTML = itemTable(queues, {
     first: "Instance", click: true, labelFn: (i) => i.target,
-    extraHead: "<th>Kind</th><th class=\"num\">Msg size</th>" + (P.length ? "<th>Paths</th>" : ""),
-    extraCell: (i) => `<td>${esc(i.extra.kind)}</td><td class="num">${fmtB(i.extra.msg_size)}</td>` + (P.length ? `<td>${pathLinks(pathsThrough(i.target), true, short(i.target))}</td>` : ""),
+    extraHead: "<th>Kind</th><th class=\"num\">Msg size</th><th>Depth defined at</th>" + (P.length ? "<th>Paths</th>" : ""),
+    extraCell: (i) => `<td>${esc(i.extra.kind)}</td><td class="num">${fmtB(i.extra.msg_size)}</td><td>${sizeSrcHTML(i.target, "queue_size")}</td>` + (P.length ? `<td>${pathLinks(pathsThrough(i.target), true, short(i.target))}</td>` : ""),
   });
   wireClicks($("#queues-body"));
 
@@ -448,12 +455,41 @@
     first: "Setting", extraHead: "<th>Defined at</th>",
     extraCell: (i) => `<td class="small">${whereHTML(srcOf(i.target) && { ...srcOf(i.target), value: i.current }, true)}</td>`,
   });
-  const cfgRow = (k, v, kind) => { const s = srcOf(k); return `<tr><td class="mono">${esc(k)}</td><td class="num">${fmt(v)}</td><td class="small" style="white-space:nowrap">${kind}</td><td class="small">${s ? whereHTML({ ...s, value: v }, true) : esc((D.config_sources || {})[k] || "–")}</td></tr>`; };
+  const cfgRow = (k, v, kind) => { const s = srcOf(k); return `<tr data-q="${esc((k + " " + (s ? s.display : "") + " " + v).toLowerCase())}" data-ov="${s && (s.overrides || []).length ? 1 : 0}"><td class="mono">${esc(k)}</td><td class="num">${fmt(v)}</td><td class="small" style="white-space:nowrap">${kind}</td><td class="small">${s ? whereHTML({ ...s, value: v }, true) : "–"}</td></tr>`; };
+  const cfgEntries = [...Object.entries(D.constants).map(([k, v]) => [k, v, "FPP constant"]), ...Object.entries(D.config).map(([k, v]) => [k, v, "C++ header"])];
+  const byFile = {};
+  for (const e of cfgEntries) { const s = srcOf(e[0]); const f = s ? s.display : "(location unknown)"; (byFile[f] = byFile[f] || []).push(e); }
+  const fileOrder = Object.keys(byFile).sort((a, b) => (a.startsWith("fprime/") - b.startsWith("fprime/")) || a.localeCompare(b));
   $("#config").innerHTML = (dep.build_dir ? `<p class="hint">Read as built in <span class="mono">${esc(dep.build_dir)}</span>: each value comes from the configuration file that build compiled, shown as the source file it was copied from.${(dep.build_checks || []).length ? ` <b>${dep.build_checks.length} file(s) differ from the source-tree resolution</b>; see the K001/K002 findings.` : " Every configuration file matches the source-tree resolution."}</p>` : "") +
-    `<p class="hint">Each value comes from the file the F´ build uses: a <code>CONFIGURATION_OVERRIDES</code> file replaces the same-named file from F´, a library or a subtopology as a whole, and the last registration wins (platform → framework → libraries → project). Hover a path for the full path.</p>` +
-    `<table class="t"><thead><tr><th>Name</th><th class="num">Value</th><th>Kind</th><th>Defined at</th></tr></thead><tbody>` +
-    Object.entries(D.constants).map(([k, v]) => cfgRow(k, v, "FPP constant")).join("") +
-    Object.entries(D.config).map(([k, v]) => cfgRow(k, v, "C++ header")).join("") + "</tbody></table>";
+    `<p class="hint">Each value comes from the file the F´ build uses: a <code>CONFIGURATION_OVERRIDES</code> file replaces the same-named file from F´, a library or a subtopology as a whole, and the last registration wins (platform → framework → libraries → project). Grouped by defining file, project files first. Hover a path for the full path.</p>` +
+    `<div class="filters"><input type="search" id="config-filter" placeholder="Filter by name, file or value…" aria-label="Filter configuration values">` +
+    `<label class="small"><input type="checkbox" id="config-ov"> only values that override another file</label> <span class="small" id="config-count"></span></div>` +
+    `<table class="t" id="config-table"><thead><tr><th>Name</th><th class="num">Value</th><th>Kind</th><th>Defined at</th></tr></thead><tbody>` +
+    fileOrder.map((f) => `<tr class="grp"><td colspan="4" class="mono small"><b>${esc(f)}</b> <span class="small">(${byFile[f].length})</span></td></tr>` +
+      byFile[f].sort((x, y) => x[0].localeCompare(y[0])).map(([k, v, kind]) => cfgRow(k, v, kind)).join("")).join("") + "</tbody></table>";
+  function filterConfig() {
+    const q = $("#config-filter").value.trim().toLowerCase();
+    const ov = $("#config-ov").checked;
+    let grp = null, shown = 0, total = 0;
+    const flush = () => { if (grp) grp.style.display = shown ? "" : "none"; };
+    $$("#config-table tbody tr").forEach((tr) => {
+      if (tr.classList.contains("grp")) { flush(); grp = tr; shown = 0; return; }
+      // every space-separated term must match (name, file or value)
+      const hit = q.split(/\s+/).every((t) => !t || tr.dataset.q.includes(t)) && (!ov || tr.dataset.ov === "1");
+      tr.style.display = hit ? "" : "none"; shown += hit; total += hit;
+    });
+    flush();
+    $("#config-count").textContent = q || ov ? `${fmt(total)} of ${fmt(cfgEntries.length)} shown` : `${fmt(cfgEntries.length)} values`;
+  }
+  $("#config-filter").addEventListener("input", filterConfig);
+  $("#config-ov").addEventListener("change", filterConfig);
+  filterConfig();
+  // Configuration modules: every register_fprime_config found, in processing order, and which of its files the build uses.
+  const MODS = dep.config_modules || [];
+  $("#config-modules").innerHTML = MODS.length ? `<p class="hint">Every configuration module found, in the order the build processes them. A file marked <i>replaced</i> lost to a later registration of the same name. If a module of yours is missing, its <code>register_fprime_config</code> call was not found: it must be in a <code>CMakeLists.txt</code> under the project, a library, the framework or the deployment, and list its files literally or through <code>set()</code> / <code>list(APPEND)</code> / <code>file(GLOB)</code> variables of the same file.</p>` +
+    `<table class="t"><thead><tr><th>Module</th><th>Tier</th><th>Files</th></tr></thead><tbody>` +
+    MODS.map((m) => `<tr><td class="mono small">${esc(m.dir)}${m.how !== "cmake" ? ` <span class="small">(${esc(m.how.replace("_", " "))})</span>` : ""}</td><td class="small">${esc(m.tier)}</td><td class="small">${m.files.map((f) => `<span class="mono" title="${esc(f.display)}">${esc(f.name)}</span>${f.override ? ' <span class="small">override</span>' : ""}${f.used ? "" : ` <span class="small cfg-also" title="replaced by ${esc(f.replaced_by || "")}">replaced</span>`}`).join(" · ")}</td></tr>`).join("") + "</tbody></table>"
+    : `<p class="hint">No configuration modules found.</p>`;
 
   // Parameters: one row per parameter, sortable by any column, largest first.
   (function parameters() {
@@ -754,6 +790,8 @@
       + `<div>Queue RAM</div><div>${fmtB(q.memory_current)} (at suggested ${fmtB(q.memory_suggested)})</div>`;
     if (i.stack_size != null) h += `<div>Stack</div><div>${fmtB(i.stack_size)}</div>`;
     if (i.priority != null) h += `<div>Priority</div><div>${i.priority}${i.cpu != null ? ` · cpu ${i.cpu}` : ""}</div>`;
+    const srcs = ["queue_size", "stack_size", "priority", "cpu"].filter((a) => (i.size_sources || {})[a]);
+    if (srcs.length) h += `<div>Defined at</div><div>${srcs.map((a) => `<div><span class="small">${a.replace("_size", "")}:</span> ${sizeSrcHTML(name, a)}</div>`).join("")}</div>`;
     h += `<div>Dictionary</div><div>${cnt(i)}</div></div>`;
     if (fs.length) h += `<h3>Findings</h3>` + fs.map((f) => `<div style="margin-bottom:8px">${sevBadge(f.severity)} <b>${esc(f.title)}</b><div>${esc(f.message)}</div>${f.suggested != null ? `<div>Suggested: <b>${fmt(f.suggested)}</b> ${esc(f.unit)}</div>` : ""}</div>`).join("");
     const through = byWorst(pathsThrough(name));

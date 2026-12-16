@@ -60,6 +60,14 @@ def test_ref_as_built_matches_source_tree():
     src = load(discover(REF))
     built = load(discover(REF, build_dir=BUILD))
     assert built.build_dir == str(BUILD.resolve()) and built.build_checks == []
-    assert built.constants == src.constants and built.config == src.config
-    assert {k: (s["file"], s["line"]) for k, s in built.config_sources.items()} == \
-        {k: (s["file"], s["line"]) for k, s in src.config_sources.items()}
+    assert built.config == src.config
+    # The build lists exactly the configuration the topology imports; the source tree lists what the deployment's
+    # files name. Every value both list must agree, with the same location; the build may list a few more.
+    shared = set(src.constants) & set(built.constants)
+    assert set(src.constants) <= set(built.constants)
+    assert all(built.constants[k] == src.constants[k] for k in shared)
+    where = lambda d: {k: (s["file"], s["line"]) for k, s in d.config_sources.items() if k in shared or k in d.config}  # noqa: E731
+    assert where(built) == where(src)
+    for name, inst in src.instances.items():
+        assert {a: (s["file"], s["line"], s.get("key")) for a, s in inst.size_sources.items()} == \
+            {a: (s["file"], s["line"], s.get("key")) for a, s in built.instances[name].size_sources.items()}
