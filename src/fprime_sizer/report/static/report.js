@@ -75,7 +75,8 @@
   $("#h-title").textContent = `F´ sizing report: ${dep.topology}`;
   document.title = `F´ sizing: ${dep.topology}`;
   $("#h-sub").textContent = `${D.instances.length} instances · ${D.connections.length} connections · ${dep.fpp_files} FPP files · margin ×${D.options.margin}` +
-    (D.telemetry ? ` · telemetry: ${D.telemetry.lines.toLocaleString()} samples from ${D.telemetry.sources.map((s) => s.split("/").pop()).join(", ")}` : " · static analysis only (no telemetry)");
+    (D.telemetry ? ` · telemetry: ${D.telemetry.lines.toLocaleString()} samples from ${D.telemetry.sources.map((s) => s.split("/").pop()).join(", ")}` : " · static analysis only (no telemetry)") +
+    (dep.build_dir ? ` · as built in ${dep.build_dir.split("/").pop()}` : " · source tree (no build directory)");
   // Where the sources came from (git), and a warning when inputs had uncommitted edits.
   const B = D.build || { repos: [] };
   const rev = B.tag || B.describe || B.commit;
@@ -164,7 +165,7 @@
   const itemByTarget = {};
   for (const i of D.items) (itemByTarget[i.target] = itemByTarget[i.target] || []).push(i);
   const ITEM_TAB = { queue: "queues", "buffer-pool": "buffers", "buffer-bin": "buffers", comqueue: "comqueue", table: "tables", "static-memory": "static", "tlm-packet": "static" };
-  const CATEGORY_TAB = { queue: "queues", buffer: "buffers", comqueue: "comqueue", rategroup: "rategroups", table: "tables", memory: "static" };
+  const CATEGORY_TAB = { queue: "queues", buffer: "buffers", comqueue: "comqueue", rategroup: "rategroups", table: "tables", config: "tables", memory: "static" };
   // The tab that shows a finding's target: rate groups by name, then the target's sizing item, then the category.
   function findingTab(f) {
     if (D.rate_groups.some((r) => r.instance === f.target)) return "rategroups";
@@ -448,7 +449,8 @@
     extraCell: (i) => `<td class="small">${whereHTML(srcOf(i.target) && { ...srcOf(i.target), value: i.current }, true)}</td>`,
   });
   const cfgRow = (k, v, kind) => { const s = srcOf(k); return `<tr><td class="mono">${esc(k)}</td><td class="num">${fmt(v)}</td><td class="small" style="white-space:nowrap">${kind}</td><td class="small">${s ? whereHTML({ ...s, value: v }, true) : esc((D.config_sources || {})[k] || "–")}</td></tr>`; };
-  $("#config").innerHTML = `<p class="hint">Each value comes from the file the F´ build uses: a <code>CONFIGURATION_OVERRIDES</code> file replaces the same-named file from F´, a library or a subtopology as a whole, and the last registration wins (platform → framework → libraries → project). Hover a path for the full path.</p>` +
+  $("#config").innerHTML = (dep.build_dir ? `<p class="hint">Read as built in <span class="mono">${esc(dep.build_dir)}</span>: each value comes from the configuration file that build compiled, shown as the source file it was copied from.${(dep.build_checks || []).length ? ` <b>${dep.build_checks.length} file(s) differ from the source-tree resolution</b>; see the K001/K002 findings.` : " Every configuration file matches the source-tree resolution."}</p>` : "") +
+    `<p class="hint">Each value comes from the file the F´ build uses: a <code>CONFIGURATION_OVERRIDES</code> file replaces the same-named file from F´, a library or a subtopology as a whole, and the last registration wins (platform → framework → libraries → project). Hover a path for the full path.</p>` +
     `<table class="t"><thead><tr><th>Name</th><th class="num">Value</th><th>Kind</th><th>Defined at</th></tr></thead><tbody>` +
     Object.entries(D.constants).map(([k, v]) => cfgRow(k, v, "FPP constant")).join("") +
     Object.entries(D.config).map(([k, v]) => cfgRow(k, v, "C++ header")).join("") + "</tbody></table>";

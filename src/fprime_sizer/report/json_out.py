@@ -40,6 +40,8 @@ def to_dict(result: Result) -> dict[str, Any]:
             "topology": dep.topology,
             "deployment_dir": dep.deployment_dir,
             "fprime_root": dep.fprime_root,
+            "build_dir": dep.build_dir,
+            "build_checks": dep.build_checks,
             "fpp_files": dep.fpp_files,
             "base_rate_hz": dep.base_rate_hz,
             "base_rate_assumed": dep.base_rate_assumed,

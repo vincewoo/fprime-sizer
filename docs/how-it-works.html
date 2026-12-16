@@ -86,6 +86,11 @@ subtopology <em>as a whole</em>: keys the override leaves out are not merged bac
 modules supply a file name, the last registration wins, in the order platform → framework → libraries → project; between
 project modules, the one closest to the deployment wins. Config inside another deployment is ignored. A project without
 <code>register_fprime_config</code> calls falls back to the <code>config_directory</code> from <code>settings.ini</code>.</p>
+<p>With a configured build directory, the prediction is checked against the outcome. CMake copies the winning file
+of each configuration name into the build cache, and the topology module records its FPP inputs
+(<code>fpp-import-list</code>, <code>fpp-source-list</code>). The analysis reads those, maps each copy back to the
+source file with the same content, and reports a copy that matches a different source than predicted (K001) or no
+source at all, because it was edited since the build was configured (K002).</p>
 <p>The report shows where each value is defined (file and line), the expression it was computed from, and every
 same-named file it overrode, with that file's value. Findings about a config value repeat that location. The load notes
 flag disagreements with the build: a header in a config module that no call lists, an override that drops a key its

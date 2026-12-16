@@ -158,6 +158,9 @@ class Deployment:
     tlm_packet_sets: dict[str, int] = field(default_factory=dict)  # set name -> #packets
     tlm_packets: list[dict[str, Any]] = field(default_factory=list)  # {set, name, size, channels, unknown}
     notes: list[str] = field(default_factory=list)  # ingestion caveats
+    build_dir: Optional[str] = None  # configured F´ build directory the inputs were read from
+    # Configuration files where the build directory and the source-tree resolution differ (see build_dir.reconcile)
+    build_checks: list[dict[str, Any]] = field(default_factory=list)
     inputs: list[str] = field(default_factory=list)  # every source file the analysis read
     provenance: dict[str, Any] = field(default_factory=dict)  # git state of those files (see provenance.py)
     fpp_files: int = 0

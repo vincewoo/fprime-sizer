@@ -141,10 +141,29 @@ class _Analyzer:
         self.task_table()
         self.static_components()
         self.misc_memory()
+        self.build_checks()
         order = {"error": 0, "warning": 1, "info": 2}
         self.r.findings.sort(key=lambda f: (order.get(f.severity, 3), f.category, f.target, f.rule))
         self.r.paths = paths.build(self)  # after sorting: paths refer to findings by index
         return self.r
+
+    # ------------------------------------------------------------------ build directory
+    def build_checks(self) -> None:
+        """Configuration files where the build directory and the source-tree override resolution disagree."""
+        for c in self.dep.build_checks:
+            if c["kind"] == "resolution":
+                self.find("K001", "warning", "config", c["name"], "Build used a different configuration file",
+                          f"The build directory's copy of {c['name']} is {c['used']}, but resolving the source tree's "
+                          f"register_fprime_config calls picks {c['predicted']}. The analysis uses the build's file.",
+                          rationale="Check which CONFIGURATION_OVERRIDES the deployment's CMake actually adds; the "
+                                    "source-tree resolution assumes the module closest to the deployment wins.")
+            elif c["kind"] == "stale":
+                self.find("K002", "warning", "config", c["name"], "Build directory is out of date",
+                          f"The build directory's copy of {c['name']} ({c['build_copy_display']}) matches none of the source "
+                          f"files that supply it; the source tree resolves it to {c['predicted']}. The analysis uses the "
+                          "build's copy, which is what the last build compiled.",
+                          rationale="Rebuild (or re-run `fprime-util generate`) so the build picks up the edited "
+                                    "configuration, then analyze again.")
 
     # ------------------------------------------------------------------ queues
     def port_burst(self, inst: Instance, port) -> tuple[int, str]:

@@ -39,12 +39,19 @@ class ProjectLayout:
     override_dirs: list[Path] = field(default_factory=list)  # CONFIGURATION_OVERRIDES dirs, nearest deployment first
     library_config_dirs: list[Path] = field(default_factory=list)  # library default config dirs
     _registry: Any = field(default=None, repr=False, compare=False)
+    build: Any = field(default=None, repr=False, compare=False)  # build_dir.BuildInfo of a configured build, if any
+    build_checks: list[Any] = field(default_factory=list, repr=False, compare=False)  # build_dir.BuildCheck list
 
     def config_registry(self) -> "ConfigRegistry":
         """Which file supplies each configuration file name, as the F´ build assembles it (computed once)."""
         if self._registry is None:
+            from . import build_dir
             from .config_registry import build
             self._registry = build(self)
+            if self.build is not None:
+                # What the build actually used wins over the prediction; the differences are reported.
+                build_dir.index(self.build, self.deployment_dir, set(self._registry.files))
+                self.build_checks = build_dir.reconcile(self.build, self._registry)
         return self._registry
 
     @property
@@ -80,7 +87,17 @@ def discover(
     project_root: Optional[str | Path] = None,
     config_dir: Optional[str | Path] = None,
     libraries: Iterable[str | Path] = (),
+    build_dir: Optional[str | Path] = None,
+    auto_build_dir: bool = False,
 ) -> ProjectLayout:
+    """Locate the deployment's sources.
+
+    ``build_dir``: a configured F´ build directory; its CMakeCache.txt framework path, project root and libraries take
+    precedence over settings.ini (explicit arguments still win). ``auto_build_dir``: use the project's
+    ``build-fprime-automatic-<toolchain>`` when it exists.
+    """
+    from . import build_dir as bd
+
     dep = Path(deployment_dir).resolve()
     notes: list[str] = []
     settings = _find_settings(dep)
@@ -106,6 +123,28 @@ def discover(
         for key in ("library_locations", "library_location"):
             if sec.get(key):
                 cfg_libs += [rel(v) for v in sec[key].replace(":", "\n").split() if v.strip()]
+
+    build: Optional["bd.BuildInfo"] = bd.load(build_dir) if build_dir else None
+    if build is None and auto_build_dir:
+        guess = cfg_project or (settings.parent if settings else None)
+        found = bd.find_auto(Path(project_root).resolve() if project_root else guess, toolchain) if (project_root or guess) else None
+        if found:
+            build = bd.load(found)
+            if (cfg_fprime and build.framework_path and build.framework_path != cfg_fprime) or (
+                    guess and build.project_root and build.project_root != guess.resolve()):
+                notes.append(f"Ignoring build directory {found}: it was configured for another framework or project root "
+                             "than settings.ini names (re-run `fprime-util generate`, or pass --build-dir to use it)")
+                build = None
+            else:
+                notes.append(f"Using build directory {found} (auto-detected; --no-build-dir to analyze the source tree only)")
+    if build is not None:
+        for what, mine, theirs in (("framework path", cfg_fprime, build.framework_path), ("project root", cfg_project, build.project_root)):
+            if mine and theirs and mine != theirs:
+                notes.append(f"settings.ini {what} {mine} differs from the build directory's {theirs}; using the build's")
+        cfg_fprime = build.framework_path or cfg_fprime
+        cfg_project = build.project_root or cfg_project
+        cfg_libs = build.library_locations or cfg_libs
+        toolchain = build.toolchain or toolchain
 
     root = Path(fprime_root).resolve() if fprime_root else cfg_fprime
     if root is None:
@@ -139,7 +178,9 @@ def discover(
         if conf:
             notes.append(f"Using project config dir {conf} (auto-detected; override with --config-dir)")
     overrides, lib_cfg = _find_config_dirs(dep, proj, root, libs)
-    return ProjectLayout(dep, root, proj, conf, libs, settings, notes, toolchain, overrides, lib_cfg)
+    layout = ProjectLayout(dep, root, proj, conf, libs, settings, notes, toolchain, overrides, lib_cfg)
+    layout.build = build
+    return layout
 
 
 def _find_config_dirs(dep: Path, proj: Path, root: Optional[Path], libs: list[Path]) -> tuple[list[Path], list[Path]]:
