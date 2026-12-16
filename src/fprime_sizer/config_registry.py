@@ -92,6 +92,17 @@ class ConfigRegistry:
     def losers(self) -> set[Path]:
         return {r.path.resolve() for cf in self.files.values() for r in cf.replaced}
 
+    def by_module(self) -> list[dict]:
+        """Every configuration module found, in processing order, with the files it lists and which of them the build uses."""
+        mods: dict[Path, dict] = {}
+        for cf in self.files.values():
+            for r in cf.chain:
+                m = mods.setdefault(r.module, {"dir": r.module, "tier": r.tier, "how": r.how, "files": []})
+                m["files"].append({"name": cf.name, "path": r.path, "override": r.override, "used": r is cf.winner,
+                                   "replaced_by": None if r is cf.winner else cf.winner.path})
+        order = {m: i for i, m in enumerate(self.modules)}
+        return sorted(mods.values(), key=lambda m: (_TIERS.get(m["tier"], 9), order.get(m["dir"], -1), str(m["dir"])))
+
     def chain_of(self, path: Path) -> Optional[ConfigFile]:
         cf = self.files.get(path.name)
         if cf and any(r.path.resolve() == path.resolve() for r in cf.chain):
@@ -105,10 +116,10 @@ def _strip_cmake_comments(text: str) -> str:
     return re.sub(r'#[^\n]*', "", text)
 
 
-def _calls(text: str, name: str) -> list[str]:
-    """Bodies of every ``name( ... )`` call (parentheses balanced, quotes respected)."""
+def _call_iter(text: str, names: tuple[str, ...]) -> list[tuple[str, str]]:
+    """(command, body) of every call to one of ``names`` in file order (case-insensitive; parentheses balanced)."""
     out = []
-    for m in re.finditer(r"\b" + re.escape(name) + r"\s*\(", text):
+    for m in re.finditer(r"\b(" + "|".join(map(re.escape, names)) + r")\s*\(", text, flags=re.I):
         i, depth, quote = m.end(), 1, False
         start = i
         while i < len(text) and depth:
@@ -119,37 +130,93 @@ def _calls(text: str, name: str) -> list[str]:
                 depth += c == "("
                 depth -= c == ")"
             i += 1
-        out.append(text[start:i - 1])
+        out.append((m.group(1).lower(), text[start:i - 1]))
     return out
+
+
+def _calls(text: str, name: str) -> list[str]:
+    return [body for _, body in _call_iter(text, (name,))]
 
 
 def _tokens(body: str) -> list[str]:
     return [a if a is not None and a != "" else b for a, b in re.findall(r'"((?:[^"\\]|\\.)*)"|([^\s"]+)', body)]
 
 
+_VAR = re.compile(r"\$\{(\w+)\}")
+
+
+def _glob(base: Path, pattern: str, recurse: bool) -> list[str]:
+    pat = Path(pattern)
+    root = pat.parent if pat.is_absolute() else base / pat.parent
+    try:
+        found = root.rglob(pat.name) if recurse else root.glob(pat.name)
+        return sorted(str(p) for p in found if p.is_file())
+    except (ValueError, OSError):
+        return []
+
+
+def _variables(text: str, d: Path) -> dict[str, list[str]]:
+    """``set()``, ``list(APPEND|PREPEND)`` and ``file(GLOB[_RECURSE])`` variables of one CMakeLists.txt, in file order.
+
+    Control flow (if/foreach/function) is not interpreted.
+    """
+    var: dict[str, list[str]] = {"CMAKE_CURRENT_LIST_DIR": [str(d)], "CMAKE_CURRENT_SOURCE_DIR": [str(d)]}
+    for cmd, body in _call_iter(text, ("set", "list", "file")):
+        toks = [t for raw in _tokens(body) for t in _expand(raw, var)]
+        if cmd == "set" and toks:
+            var[toks[0]] = [t for t in toks[1:] if t not in ("CACHE", "PARENT_SCOPE", "FORCE", "INTERNAL", "STRING", "PATH", "FILEPATH")]
+        elif cmd == "list" and len(toks) >= 2 and toks[0].upper() in ("APPEND", "PREPEND"):
+            old = var.get(toks[1], [])
+            var[toks[1]] = old + toks[2:] if toks[0].upper() == "APPEND" else toks[2:] + old
+        elif cmd == "file" and len(toks) >= 3 and toks[0].upper() in ("GLOB", "GLOB_RECURSE"):
+            rest, files, i = toks[2:], [], 0
+            while i < len(rest):
+                t = rest[i]
+                if t in ("RELATIVE", "LIST_DIRECTORIES"):
+                    i += 2
+                    continue
+                if t not in ("CONFIGURE_DEPENDS", "FOLLOW_SYMLINKS"):
+                    files += _glob(d, t, toks[0].upper() == "GLOB_RECURSE")
+                i += 1
+            var[toks[1]] = files
+    return var
+
+
+def _expand(tok: str, var: dict[str, list[str]]) -> list[str]:
+    m = re.fullmatch(r"\$\{(\w+)\}", tok)
+    if m:
+        return list(var.get(m.group(1), [tok]))
+    out = _VAR.sub(lambda mm: ";".join(var[mm.group(1)]) if mm.group(1) in var else mm.group(0), tok)
+    return [x for x in out.split(";") if x]
+
+
 def parse_registrations(cmakelists: Path) -> list[tuple[Path, bool]]:
-    """(file, is_override) for every file a CMakeLists.txt's ``register_fprime_config`` calls list."""
+    """(file, is_override) for every file a CMakeLists.txt's ``register_fprime_config`` calls list.
+
+    Paths may be given literally, relative to the CMakeLists.txt, or through variables set in the same file
+    (``set``, ``list(APPEND)``, ``file(GLOB)``). Anything still holding an unresolved ``${...}`` is skipped.
+    """
     try:
         text = _strip_cmake_comments(cmakelists.read_text(errors="ignore"))
     except OSError:
         return []
     d = cmakelists.parent
+    if "register_fprime_config" not in text:
+        return []
+    var = _variables(text, d)
     out: list[tuple[Path, bool]] = []
     for body in _calls(text, "register_fprime_config"):
         section: Optional[str] = None
-        for tok in _tokens(body):
+        for tok in (t for raw in _tokens(body) for t in _expand(raw, var)):
             if tok in _LIST_KEYS:
                 section = tok
                 continue
             if tok in _OTHER_KEYS:
                 section = None
                 continue
-            if section is None:
+            if section is None or "${" in tok:
                 continue
-            path = tok.replace("${CMAKE_CURRENT_LIST_DIR}", str(d)).replace("${CMAKE_CURRENT_SOURCE_DIR}", str(d))
-            if "${" in path:
-                continue
-            p = Path(path)
+            p = Path(tok)
             p = (p if p.is_absolute() else d / p).resolve()
             out.append((p, section == "CONFIGURATION_OVERRIDES"))
     return out
@@ -170,6 +237,8 @@ def build(layout: "ProjectLayout") -> ConfigRegistry:
         bases.append((root, "framework"))
     bases += [(lib, "library") for lib in libs if lib != root]
     bases.append((proj, "project"))
+    if not any(b == dep or b in dep.parents for b, _ in bases):
+        bases.append((dep, "project"))  # a deployment kept outside the project root
     other_roots = {b for b, _ in bases}
 
     deployments: dict[Path, bool] = {}
@@ -205,9 +274,9 @@ def build(layout: "ProjectLayout") -> ConfigRegistry:
                 platforms[key] = d
             closeness = len(os.path.commonpath([str(d), str(dep)]).split(os.sep))
             found.append((_TIERS[t], int(any(o for _, o in files)), closeness, d, files))
-            reg.modules.append(d)
 
     found.sort(key=lambda f: (f[0], f[1], f[2]))
+    reg.modules = [f[3] for f in found]  # processing order
     tier_name = {v: k for k, v in _TIERS.items()}
     registered_dirs: set[Path] = set()
     default_cfg = layout.default_config_dir.resolve() if layout.default_config_dir else None

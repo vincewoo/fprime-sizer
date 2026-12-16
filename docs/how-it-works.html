@@ -91,6 +91,11 @@ of each configuration name into the build cache, and the topology module records
 (<code>fpp-import-list</code>, <code>fpp-source-list</code>). The analysis reads those, maps each copy back to the
 source file with the same content, and reports a copy that matches a different source than predicted (K001) or no
 source at all, because it was edited since the build was configured (K002).</p>
+<p>Subtopology configuration works the same way: a subtopology registers its <code>&lt;Name&gt;Config.fpp</code>, and a
+project or deployment config module (for example <code>&lt;Deployment&gt;/project/config</code>) replaces it by listing a file of
+the same name under <code>CONFIGURATION_OVERRIDES</code>. Config modules are found in every <code>CMakeLists.txt</code> under the
+framework, the libraries, the project and the deployment (also when the deployment is outside the project root), with file
+lists given literally or through <code>set()</code>, <code>list(APPEND)</code> or <code>file(GLOB)</code> variables of the same file.</p>
 <p>The report shows where each value is defined (file and line), the expression it was computed from, and every
 same-named file it overrode, with that file's value. Findings about a config value repeat that location. The load notes
 flag disagreements with the build: a header in a config module that no call lists, an override that drops a key its

@@ -63,6 +63,9 @@ class Instance:
     max_param_size: int = 0
     phase_code: dict[str, str] = field(default_factory=dict)
     settings: dict[str, Any] = field(default_factory=dict)
+    # Where queue_size / stack_size / priority / cpu / base_id come from: {key: constant name or None, file, line,
+    # display, expr}. key names an entry of Deployment.config_sources (e.g. a subtopology's QueueSizes constant).
+    size_sources: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     @property
     def has_queue(self) -> bool:
@@ -158,6 +161,8 @@ class Deployment:
     tlm_packet_sets: dict[str, int] = field(default_factory=dict)  # set name -> #packets
     tlm_packets: list[dict[str, Any]] = field(default_factory=list)  # {set, name, size, channels, unknown}
     notes: list[str] = field(default_factory=list)  # ingestion caveats
+    # Every configuration module found ({dir, tier, how, files: [{name, display, override, used, replaced_by}]})
+    config_modules: list[dict[str, Any]] = field(default_factory=list)
     build_dir: Optional[str] = None  # configured F´ build directory the inputs were read from
     # Configuration files where the build directory and the source-tree resolution differ (see build_dir.reconcile)
     build_checks: list[dict[str, Any]] = field(default_factory=list)

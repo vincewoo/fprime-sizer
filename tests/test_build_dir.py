@@ -32,7 +32,7 @@ def project(tmp_path):
     shutil.copy(proj / "Dep" / "DepConfig" / "SubConfig.fpp", b / "F-Prime" / "Svc" / "Sub" / "SubConfig" / "SubConfig.fpp")
     (b / "Dep" / "Top" / "fpp-source-list").write_text(str(proj / "Dep" / "Top" / "topology.fpp"))
     (b / "Dep" / "Top" / "fpp-import-list").write_text(
-        f"{cfg / 'AcConstants.fpp'};{b / 'F-Prime' / 'Svc' / 'Sub' / 'SubConfig' / 'SubConfig.fpp'}")
+        f"{cfg / 'AcConstants.fpp'};{b / 'F-Prime' / 'Svc' / 'Sub' / 'SubConfig' / 'SubConfig.fpp'};{fw / 'Svc' / 'Sub' / 'Sub.fpp'}")
     return root
 
 
@@ -47,7 +47,7 @@ def test_auto_detected_build_agrees_with_source_tree(project):
     d = _load(proj, auto_build_dir=True)
     assert d.build_dir and d.build_dir.endswith("build-fprime-automatic-native")
     assert d.build_checks == []
-    assert d.fpp_files == 3  # exactly the build's lists
+    assert d.fpp_files == 4  # exactly the build's lists
     # configuration copies are reported as the source files they came from
     assert d.config_sources["FW_COM_BUFFER_MAX_SIZE"]["display"] == "config/AcConstants.fpp"
     assert d.config_sources["CMD_DISPATCHER_DISPATCH_TABLE_SIZE"]["display"] == "Dep/DepConfig/CommandDispatcherImplCfg.hpp"
