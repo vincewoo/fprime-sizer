@@ -1,0 +1,9 @@
+register_fprime_config(
+    AUTOCODER_INPUTS
+        "${CMAKE_CURRENT_LIST_DIR}/AcConstants.fpp"
+    HEADERS
+        "${CMAKE_CURRENT_LIST_DIR}/TlmChanImplCfg.hpp"
+        "${CMAKE_CURRENT_LIST_DIR}/CommandDispatcherImplCfg.hpp"
+        "${CMAKE_CURRENT_LIST_DIR}/PrmDbImplCfg.hpp"
+    GLOBAL_IMPLICIT_DEPENDENCY
+)

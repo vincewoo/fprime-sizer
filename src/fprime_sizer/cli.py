@@ -27,6 +27,9 @@ def build_parser() -> argparse.ArgumentParser:
     a.add_argument("--fprime-root", help="F´ framework checkout (default: from settings.ini or lib/fprime)")
     a.add_argument("--project-root", help="project root (default: from settings.ini)")
     a.add_argument("--config-dir", help="project config dir overriding F´ default/config")
+    a.add_argument("--build-dir", help="configured F´ build directory (fprime-util generate): read the configuration and FPP "
+                                       "inputs as built (default: the project's build-fprime-automatic-<toolchain>, if present)")
+    a.add_argument("--no-build-dir", action="store_true", help="analyze the source tree only, even if a build directory exists")
     a.add_argument("--lib", action="append", default=[], help="extra library directory with FPP (repeatable)")
     a.add_argument("--exclude", action="append", default=[], help="glob of .fpp files to skip (repeatable)")
     a.add_argument("--no-prune", action="store_true", help="analyze every .fpp file found instead of only those the deployment reaches")
@@ -57,7 +60,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             opts.margin = args.margin
         if args.base_rate_hz is not None:
             opts.base_rate_hz = args.base_rate_hz
-        layout = discover(args.deployment, args.fprime_root, args.project_root, args.config_dir, args.lib)
+        if args.build_dir and args.no_build_dir:
+            raise ValueError("--build-dir and --no-build-dir exclude each other")
+        layout = discover(args.deployment, args.fprime_root, args.project_root, args.config_dir, args.lib,
+                          build_dir=args.build_dir, auto_build_dir=not args.no_build_dir)
         if layout.fprime_root is None:
             err.print("[yellow]warning:[/] F´ framework not found; pass --fprime-root (analysis will likely fail)")
         dep = load(layout, args.topology, args.exclude, args.fpp, prune_unused=not args.no_prune)

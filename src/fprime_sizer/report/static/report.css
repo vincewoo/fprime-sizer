@@ -296,3 +296,5 @@ button.p-chip:focus-visible { outline: 2px solid var(--series-1); }
   .p-narrow { display: block; }
   .p-legend .line { display: none; }
 }
+.finding .why.where { font-size: 12px; }
+.cfg-also { color: var(--text-primary); border-left: 3px solid var(--status-warning); padding-left: 6px; }

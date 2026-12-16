@@ -75,7 +75,8 @@
   $("#h-title").textContent = `F´ sizing report: ${dep.topology}`;
   document.title = `F´ sizing: ${dep.topology}`;
   $("#h-sub").textContent = `${D.instances.length} instances · ${D.connections.length} connections · ${dep.fpp_files} FPP files · margin ×${D.options.margin}` +
-    (D.telemetry ? ` · telemetry: ${D.telemetry.lines.toLocaleString()} samples from ${D.telemetry.sources.map((s) => s.split("/").pop()).join(", ")}` : " · static analysis only (no telemetry)");
+    (D.telemetry ? ` · telemetry: ${D.telemetry.lines.toLocaleString()} samples from ${D.telemetry.sources.map((s) => s.split("/").pop()).join(", ")}` : " · static analysis only (no telemetry)") +
+    (dep.build_dir ? ` · as built in ${dep.build_dir.split("/").pop()}` : " · source tree (no build directory)");
   // Where the sources came from (git), and a warning when inputs had uncommitted edits.
   const B = D.build || { repos: [] };
   const rev = B.tag || B.describe || B.commit;
@@ -164,7 +165,7 @@
   const itemByTarget = {};
   for (const i of D.items) (itemByTarget[i.target] = itemByTarget[i.target] || []).push(i);
   const ITEM_TAB = { queue: "queues", "buffer-pool": "buffers", "buffer-bin": "buffers", comqueue: "comqueue", table: "tables", "static-memory": "static", "tlm-packet": "static" };
-  const CATEGORY_TAB = { queue: "queues", buffer: "buffers", comqueue: "comqueue", rategroup: "rategroups", table: "tables", memory: "static" };
+  const CATEGORY_TAB = { queue: "queues", buffer: "buffers", comqueue: "comqueue", rategroup: "rategroups", table: "tables", config: "tables", memory: "static" };
   // The tab that shows a finding's target: rate groups by name, then the target's sizing item, then the category.
   function findingTab(f) {
     if (D.rate_groups.some((r) => r.instance === f.target)) return "rategroups";
@@ -207,7 +208,18 @@
       ? `<div class="cs">${fmt(f.current)} <span class="arrow">→</span> <b>${fmt(f.suggested)}</b> ${esc(f.unit || "")}${before}</div>` : "<div></div>";
     const go = i != null ? ` clickable" data-fi="${i}" title="Open ${esc(f.target)} in the ${esc(TAB_LABEL[findingTab(f)] || "report")} tab` : "";
     return `<div class="finding${go}"><div>${sevBadge(f.severity)}${changeBadge(i)}<div class="meta">${esc(f.rule)} · ${esc(f.category)}${f.evidence !== "static" ? " · " + esc(f.evidence) : ""}</div></div>
-      <div><div class="ttl">${esc(f.title)} <span class="meta mono">${esc(f.target)}</span></div><div class="msg">${esc(f.message)}</div>${f.rationale ? `<div class="why">${esc(f.rationale)}</div>` : ""}${hintHTML(f, (opts || {}).noPath ? null : i)}</div>${cs}</div>`;
+      <div><div class="ttl">${esc(f.title)} <span class="meta mono">${esc(f.target)}</span></div><div class="msg">${esc(f.message)}</div>${f.rationale ? `<div class="why">${esc(f.rationale)}</div>` : ""}${(f.config_refs || []).map((r) => `<div class="why where">${esc(r.key)} ${whereHTML(r)}</div>`).join("")}${hintHTML(f, (opts || {}).noPath ? null : i)}</div>${cs}</div>`;
+  }
+  // Where a config value is defined (as the F´ build resolves overrides), and what it replaced.
+  function whereHTML(src, long) {
+    if (!src) return "–";
+    const at = `<span class="mono" title="${esc(src.file)}">${esc(src.display || src.file)}:${src.line}</span>`;
+    const expr = (src.expr || "").trim();
+    const val = src.value != null ? String(src.value) : null;
+    const ov = (src.overrides || []).map((o) => `<span class="mono" title="${esc(o.file)}">${esc(o.display)}:${o.line}</span> = ${esc(o.value != null ? fmt(o.value) : o.expr)}`);
+    return (long ? "" : "set in ") + at + (expr && expr !== val && !/^-?\d+$/.test(expr) ? ` <span class="small mono">= ${esc(expr)}</span>` : "") +
+      (ov.length ? `${long ? "<br>" : ","} <span class="small">overrides ${ov.join("; ")}</span>` : "") +
+      ((src.also || []).length ? `<br><span class="small cfg-also" title="Two configuration headers the build uses define this name">also in ${esc(src.also.join(", "))}</span>` : "");
   }
   // Hints-file snippet: copy it to answer (e.g. [alloc]) or accept ([ignore]) the finding.
   function hintHTML(f, i) {
@@ -431,10 +443,17 @@
   })();
 
   // Tables / config
-  $("#tables-body").innerHTML = itemTable(D.items.filter((i) => i.category === "table"), { first: "Setting" });
-  $("#config").innerHTML = `<table class="t"><thead><tr><th>Name</th><th class="num">Value</th><th>Source</th></tr></thead><tbody>` +
-    Object.entries(D.constants).map(([k, v]) => `<tr><td class="mono">${esc(k)}</td><td class="num">${fmt(v)}</td><td class="small">FPP constant</td></tr>`).join("") +
-    Object.entries(D.config).map(([k, v]) => `<tr><td class="mono">${esc(k)}</td><td class="num">${fmt(v)}</td><td class="small mono">${esc(D.config_sources[k] || "")}</td></tr>`).join("") + "</tbody></table>";
+  const srcOf = (k) => { const s = (D.config_sources || {})[k]; return s && typeof s === "object" ? s : null; };
+  $("#tables-body").innerHTML = itemTable(D.items.filter((i) => i.category === "table"), {
+    first: "Setting", extraHead: "<th>Defined at</th>",
+    extraCell: (i) => `<td class="small">${whereHTML(srcOf(i.target) && { ...srcOf(i.target), value: i.current }, true)}</td>`,
+  });
+  const cfgRow = (k, v, kind) => { const s = srcOf(k); return `<tr><td class="mono">${esc(k)}</td><td class="num">${fmt(v)}</td><td class="small" style="white-space:nowrap">${kind}</td><td class="small">${s ? whereHTML({ ...s, value: v }, true) : esc((D.config_sources || {})[k] || "–")}</td></tr>`; };
+  $("#config").innerHTML = (dep.build_dir ? `<p class="hint">Read as built in <span class="mono">${esc(dep.build_dir)}</span>: each value comes from the configuration file that build compiled, shown as the source file it was copied from.${(dep.build_checks || []).length ? ` <b>${dep.build_checks.length} file(s) differ from the source-tree resolution</b>; see the K001/K002 findings.` : " Every configuration file matches the source-tree resolution."}</p>` : "") +
+    `<p class="hint">Each value comes from the file the F´ build uses: a <code>CONFIGURATION_OVERRIDES</code> file replaces the same-named file from F´, a library or a subtopology as a whole, and the last registration wins (platform → framework → libraries → project). Hover a path for the full path.</p>` +
+    `<table class="t"><thead><tr><th>Name</th><th class="num">Value</th><th>Kind</th><th>Defined at</th></tr></thead><tbody>` +
+    Object.entries(D.constants).map(([k, v]) => cfgRow(k, v, "FPP constant")).join("") +
+    Object.entries(D.config).map(([k, v]) => cfgRow(k, v, "C++ header")).join("") + "</tbody></table>";
 
   // Parameters: one row per parameter, sortable by any column, largest first.
   (function parameters() {

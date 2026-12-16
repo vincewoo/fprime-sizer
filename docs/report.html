@@ -192,7 +192,7 @@ timing checks are skipped.</p>
 <p><strong>Framework tables and buffer limits</strong> compares each framework table with what the deployment needs:
 dispatch table entries against opcodes, sequencer slots against command sources, TlmChan buckets against channels,
 PrmDb entries against parameters, and each <code>FW_*_BUFFER_MAX_SIZE</code> against the largest payload.
-<strong>Configuration values</strong> lists every constant the analysis read and the file it came from.</p>
+<strong>Configuration values</strong> lists every constant the analysis read, the file and line the build takes it from (after <code>CONFIGURATION_OVERRIDES</code>), its expression, and the defaults it overrides with their values. The tables above show the same location next to each setting.</p>
 
 <h2 id="assumptions">Assumptions</h2>
 <figure><img src="assets/img/about.webp" width="1280" height="800" loading="lazy" alt="Assumptions tab.">

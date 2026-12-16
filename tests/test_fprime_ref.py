@@ -47,3 +47,19 @@ def test_dp_packet_overhead_matches_fprime():
     # + state 1 + FwSizeStoreType, plus two CRC32 digests
     overhead, size_store = seen[0]
     assert overhead == 55 + size_store + 8
+
+
+BUILD = REF.parent / "build-fprime-automatic-native"
+
+
+@pytest.mark.skipif(not (BUILD / "CMakeCache.txt").is_file(), reason="run `fprime-util generate` in TestDeploymentsProject")
+def test_ref_as_built_matches_source_tree():
+    from fprime_sizer.fpp_loader import load
+    from fprime_sizer.project import discover
+
+    src = load(discover(REF))
+    built = load(discover(REF, build_dir=BUILD))
+    assert built.build_dir == str(BUILD.resolve()) and built.build_checks == []
+    assert built.constants == src.constants and built.config == src.config
+    assert {k: (s["file"], s["line"]) for k, s in built.config_sources.items()} == \
+        {k: (s["file"], s["line"]) for k, s in src.config_sources.items()}

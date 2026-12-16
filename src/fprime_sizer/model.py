@@ -145,7 +145,9 @@ class Deployment:
     connections: list[Connection] = field(default_factory=list)
     constants: dict[str, Any] = field(default_factory=dict)  # FPP constants of interest
     config: dict[str, int] = field(default_factory=dict)  # C++ config header values
-    config_sources: dict[str, str] = field(default_factory=dict)
+    # Where each value in ``constants`` and ``config`` is defined, as the F´ build resolves overrides:
+    # {kind: header|fpp, file, line, display, expr, overrides: [{file, line, display, expr, value}], also: [display]}
+    config_sources: dict[str, dict[str, Any]] = field(default_factory=dict)
     pools: list[BufferPool] = field(default_factory=list)
     comqueues: list[ComQueueConfig] = field(default_factory=list)
     rate_groups: list[RateGroup] = field(default_factory=list)
@@ -156,6 +158,9 @@ class Deployment:
     tlm_packet_sets: dict[str, int] = field(default_factory=dict)  # set name -> #packets
     tlm_packets: list[dict[str, Any]] = field(default_factory=list)  # {set, name, size, channels, unknown}
     notes: list[str] = field(default_factory=list)  # ingestion caveats
+    build_dir: Optional[str] = None  # configured F´ build directory the inputs were read from
+    # Configuration files where the build directory and the source-tree resolution differ (see build_dir.reconcile)
+    build_checks: list[dict[str, Any]] = field(default_factory=list)
     inputs: list[str] = field(default_factory=list)  # every source file the analysis read
     provenance: dict[str, Any] = field(default_factory=dict)  # git state of those files (see provenance.py)
     fpp_files: int = 0
@@ -193,6 +198,9 @@ class Finding:
     # The parts of the target this finding is about: allocator instances of a buffer pool, or "port[index]"
     # entries of a ComQueue. Empty means the whole target. Used to place findings on paths.
     scope: list[str] = field(default_factory=list)
+    # Config values the finding is about and where the build takes each from: {key, value, file, line, display, expr,
+    # overrides}. Lets a reader check that the analysis and the deployment's build read the same definition.
+    config_refs: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass

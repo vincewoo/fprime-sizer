@@ -1,0 +1,4 @@
+module Other {
+  topology Other {
+  }
+}

@@ -41,6 +41,16 @@ fprime-sizer analyze path/to/MyDeployment --html report.html
 The F´ framework, project root, config directory and libraries are discovered from the project's `settings.ini`. Override
 them with `--fprime-root`, `--project-root`, `--config-dir` and `--lib`.
 
+Config values are resolved like the F´ build does: only files listed by `register_fprime_config` count, and a
+`CONFIGURATION_OVERRIDES` file replaces the same-named default as a whole (last registration wins: platform → framework →
+libraries → project). The report and `-v` output show each value's defining file and line and the defaults it overrides.
+
+With a configured build directory (`fprime-util generate`; found automatically as `build-fprime-automatic-<toolchain>`,
+or passed with `--build-dir`), the configuration files and the topology's FPP file list are taken from what the build
+used. Values are still shown at the source file they were copied from. Where the build used a different file than the
+source-tree resolution predicts (K001), or a configuration file was edited since the build was configured (K002), the
+analysis reports it and uses what was built.
+
 | Option | Meaning |
 |---|---|
 | `--topology NAME` | Topology to analyze (default: the deployment's top-level topology) |
@@ -49,6 +59,8 @@ them with `--fprime-root`, `--project-root`, `--config-dir` and `--lib`.
 | `--margin X` | Safety factor applied to estimates (default 1.25) |
 | `--base-rate-hz HZ` | Rate of the rate-group driver's input tick (enables timing checks) |
 | `--html FILE` / `--json FILE` | Write the HTML report / JSON results |
+| `--build-dir DIR` | Configured F´ build directory: read configuration and FPP inputs as built (default: the project's `build-fprime-automatic-<toolchain>`, if present) |
+| `--no-build-dir` | Analyze the source tree only, even if a build directory exists |
 | `--exclude DIR`, `--fpp FILE` | Leave out FPP sources / add extra ones |
 | `--no-prune` | Analyze every `.fpp` file found. By default, files the deployment never references are skipped, since unused library files often clash |
 | `--no-provenance` | Do not record the git commit, tag and uncommitted edits of the sources read |
@@ -149,6 +161,8 @@ Unknown values (unresolvable C++ expressions, allocators the tool doesn't know) 
 | R001 | warning | Rate-monotonic violation (a faster rate group has lower priority, or the same priority as a slower one on its core) |
 | R002 | error | `RgCycleSlips` > 0 |
 | R003 | warning/error | `RgMaxTime` ≥ 80 % of the period, error when it exceeds the period (needs `--base-rate-hz`) |
+| K001 | warning | The build directory used a different configuration file than the source-tree resolution picks |
+| K002 | warning | A build-cache configuration copy matches none of its sources: the build is out of date |
 | R004 | warning / info | A thread that is not a rate group can preempt a rate group on its core (warning), or shares its priority (info); includes driver threads started from C++ |
 
 ## Limitations

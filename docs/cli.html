@@ -50,6 +50,8 @@ that contains exactly one deployment, that one is used.</p>
 <tr><td><code>--fprime-root DIR</code></td><td>F´ framework checkout (default: from <code>settings.ini</code> or <code>lib/fprime</code>)</td></tr>
 <tr><td><code>--project-root DIR</code></td><td>Project root (default: from <code>settings.ini</code>)</td></tr>
 <tr><td><code>--config-dir DIR</code></td><td>Project config directory overriding F´'s <code>default/config</code></td></tr>
+<tr><td><code>--build-dir DIR</code></td><td>Configured F´ build directory (<code>fprime-util generate</code>). Configuration values and the FPP file list are read as built, and differences from the source tree are reported (K001, K002). Default: the project's <code>build-fprime-automatic-&lt;toolchain&gt;</code>, if it exists and was configured for this project</td></tr>
+<tr><td><code>--no-build-dir</code></td><td>Analyze the source tree only, even if a build directory exists</td></tr>
 <tr><td><code>--lib DIR</code></td><td>Extra library directory with FPP (repeatable)</td></tr>
 <tr><td><code>--exclude GLOB</code></td><td>Leave out <code>.fpp</code> files matching the glob (repeatable)</td></tr>
 <tr><td><code>--fpp FILE</code></td><td>Add an extra <code>.fpp</code> file (repeatable)</td></tr>
