@@ -45,13 +45,13 @@ def patch(root: Path) -> None:
 
 def run(fprime: Path, out: Path) -> None:
     ref = fprime / "TestDeploymentsProject" / "Ref"
-    main(["analyze", str(ref), "--html", str(out / "ref-report.html"), "--fail-on", "never", "-q"])
+    main(["analyze", str(ref), "--html", str(out / "ref-report.html"), "--fail-on", "never", "-q", "--no-build-dir"])
     with tempfile.TemporaryDirectory() as tmp:
         copy = Path(tmp) / "fprime"
         shutil.copytree(fprime, copy, ignore=shutil.ignore_patterns(".git", "build-*", "docs"))
         patch(copy)
         main(["analyze", str(copy / "TestDeploymentsProject" / "Ref"), "--telemetry", str(HERE / "synthetic-channel.log"),
-              "--base-rate-hz", "10", "--html", str(out / "ref-undersized-report.html"), "--fail-on", "never", "-q"])
+              "--base-rate-hz", "10", "--html", str(out / "ref-undersized-report.html"), "--fail-on", "never", "-q", "--no-build-dir"])
 
 
 if __name__ == "__main__":
