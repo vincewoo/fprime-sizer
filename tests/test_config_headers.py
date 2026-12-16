@@ -21,4 +21,5 @@ def test_project_overrides_default(tmp_path):
     (default / "A.hpp").write_text("enum { X = 1, Y = 2 };")
     (project / "A.hpp").write_text("enum { X = 5 };")
     values, _ = config_headers.read_config([project, default], lambda n: None)
-    assert values["X"] == 5 and values["Y"] == 2
+    # F´ replaces the whole file: Y is not merged in from the default A.hpp.
+    assert values["X"] == 5 and "Y" not in values

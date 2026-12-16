@@ -1,0 +1,1 @@
+enum { PRMDB_NUM_DB_ENTRIES = 25 };

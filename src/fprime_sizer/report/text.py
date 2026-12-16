@@ -34,6 +34,38 @@ def _v(x) -> str:
     return str(x)
 
 
+def where_text(src: dict) -> str:
+    """``KEY set in config/X.hpp:12 (= expr), overriding fprime/default/config/X.hpp:16 = 150``."""
+    key = src.get("key")
+    out = (f"{key} " if key else "") + f"set in {src.get('display') or src.get('file')}:{src.get('line')}"
+    expr = (src.get("expr") or "").strip()
+    if expr and expr != str(src.get("value", "")):
+        out += f" (= {expr})"
+    ov = src.get("overrides") or []
+    if ov:
+        out += ", overriding " + "; ".join(f"{o['display']}:{o['line']} = {o['value'] if o.get('value') is not None else o['expr']}" for o in ov)
+    if src.get("also"):
+        out += "; also defined in " + ", ".join(src["also"])
+    return out
+
+
+def _config_sources(con: Console, dep) -> None:
+    rows = [(k, dep.constants.get(k, dep.config.get(k)), s) for k, s in dep.config_sources.items()]
+    if not rows:
+        return
+    t = Table(title="Configuration values and where the build takes them from", expand=True)
+    for col, kw in (("Name", {}), ("Value", {"justify": "right"}), ("Defined at", {}), ("Overrides", {})):
+        t.add_column(col, overflow="fold", **kw)
+    for k, v, s in rows:
+        ov = "; ".join(f"{o['display']}:{o['line']} = {o['value'] if o.get('value') is not None else o['expr']}" for o in s.get("overrides") or [])
+        expr = (s.get("expr") or "").strip()
+        at = f"{s.get('display')}:{s.get('line')}" + (f"  (= {expr})" if expr and expr != str(v) else "")
+        if s.get("also"):
+            at += f"  [yellow]also in {', '.join(s['also'])}[/]"
+        t.add_row(k, _v(v), at, ov or "-")
+    con.print(t)
+
+
 def render(result: Result, console: Optional[Console] = None, verbose: bool = False) -> None:
     con = console or Console()
     dep = result.deployment
@@ -48,6 +80,7 @@ def render(result: Result, console: Optional[Console] = None, verbose: bool = Fa
         con.print(f"[dim]note: {n}[/dim]")
     if verbose:
         _items(con, result)
+        _config_sources(con, dep)
     cmp = result.comparison
     con.print()
     if not result.findings:
@@ -69,6 +102,8 @@ def render(result: Result, console: Optional[Console] = None, verbose: bool = Fa
             head.append("  was " + _was(next(c for c in cmp.changed if c.finding is f)), style="dim")
         con.print(head)
         con.print(Padding(Text(f.message), (0, 0, 0, 4)))
+        for ref in f.config_refs:
+            con.print(Padding(Text(where_text(ref), style="dim"), (0, 0, 0, 4)))
         if f.rationale and verbose:
             con.print(Padding(Text("basis: " + f.rationale, style="dim"), (0, 0, 0, 4)))
         if f.hint and verbose:

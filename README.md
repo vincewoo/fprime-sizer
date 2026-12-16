@@ -41,6 +41,10 @@ fprime-sizer analyze path/to/MyDeployment --html report.html
 The F´ framework, project root, config directory and libraries are discovered from the project's `settings.ini`. Override
 them with `--fprime-root`, `--project-root`, `--config-dir` and `--lib`.
 
+Config values are resolved like the F´ build does: only files listed by `register_fprime_config` count, and a
+`CONFIGURATION_OVERRIDES` file replaces the same-named default as a whole (last registration wins: platform → framework →
+libraries → project). The report and `-v` output show each value's defining file and line and the defaults it overrides.
+
 | Option | Meaning |
 |---|---|
 | `--topology NAME` | Topology to analyze (default: the deployment's top-level topology) |

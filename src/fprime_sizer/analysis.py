@@ -96,6 +96,8 @@ class _Analyzer:
         if rule in self.opts.ignore_rules or target in self.opts.ignore_targets or (rule, target) in self.opts.ignore_findings:
             return
         f = Finding(rule, severity, category, target, title, message, **kw)
+        if not f.config_refs:
+            f.config_refs = self.config_refs(f"{target} {title} {message}")
         if not f.hint:
             f.hint = ignore_hint(f)
         self.r.findings.append(f)
@@ -108,6 +110,15 @@ class _Analyzer:
     def mem(self, group: str, category: str, target: str, nbytes: Optional[int], suggested: Optional[int] = None) -> None:
         if nbytes:
             self.r.memory.append({"group": group, "category": category, "target": target, "bytes": int(nbytes), "suggested": suggested})
+
+    def config_refs(self, text: str) -> list[dict[str, Any]]:
+        """Where each config value named in ``text`` is defined (see Deployment.config_sources)."""
+        refs = []
+        for key, src in self.dep.config_sources.items():
+            short = key.split(".")[-1]
+            if re.search(r"(?<![\w.])" + re.escape(key) + r"(?!\w)", text) or (short != key and re.search(r"\b" + re.escape(short) + r"\b", text)):
+                refs.append({"key": key, "value": self.const(key), **{k: src.get(k) for k in ("kind", "file", "line", "display", "expr", "overrides", "also")}})
+        return refs
 
     def const(self, name: str, default: Optional[int] = None) -> Optional[int]:
         return self.dep.constants.get(name, self.dep.config.get(name, default))
@@ -700,7 +711,7 @@ class _Analyzer:
         self.item(category="table", target=key, label=key, current=cur, needed=needed, suggested=sugg, unit="entries", basis=what,
                   status=status, memory_current=cur * entry_bytes * copies if entry_bytes else None,
                   memory_suggested=sugg * entry_bytes * copies if entry_bytes else None, group="config",
-                  extra={"source": self.dep.config_sources.get(key, "")})
+                  extra={"source": self.dep.config_sources.get(key)})
         if status == "low":
             self.find(rule, low_sev, "table", key, f"{key} too small", f"{key} = {cur}, but the deployment has {needed} ({what}).",
                       current=cur, suggested=sugg, unit="entries", rationale=what)
@@ -743,7 +754,7 @@ class _Analyzer:
             need = getattr(biggest, attr) if biggest else 0
             self.item(category="table", target=key, label=key, current=cap, needed=need, suggested=None, unit="B",
                       basis=f"largest serialized {what}: {need} B ({biggest.name if biggest and need else '-'})",
-                      status="low" if need > cap else "ok", group="config")
+                      status="low" if need > cap else "ok", group="config", extra={"source": self.dep.config_sources.get(key)})
             if need > cap:
                 self.find("T005", "error", "table", key, f"{key} smaller than a {what}",
                           f"{biggest.name} has {what} of {need} B but {key} is {cap} B.", current=cap, suggested=need, unit="B")

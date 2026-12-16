@@ -80,7 +80,16 @@ entry's memory is depth × the entry's packet size.</p>
   <li><code>PRMDB_NUM_DB_ENTRIES</code> ≥ the number of parameters</li>
   <li><code>FW_*_BUFFER_MAX_SIZE</code> ≥ the largest command, event, channel or parameter payload</li>
 </ul>
-<p>Values come from the project's config directory, falling back to F´'s <code>default/config</code>.</p>
+<p>Values are read the way the F´ build assembles configuration. Only files a <code>register_fprime_config</code>
+call lists are configuration. A <code>CONFIGURATION_OVERRIDES</code> entry replaces the same-named file from F´, a library or a
+subtopology <em>as a whole</em>: keys the override leaves out are not merged back in from the default. When several
+modules supply a file name, the last registration wins, in the order platform → framework → libraries → project; between
+project modules, the one closest to the deployment wins. Config inside another deployment is ignored. A project without
+<code>register_fprime_config</code> calls falls back to the <code>config_directory</code> from <code>settings.ini</code>.</p>
+<p>The report shows where each value is defined (file and line), the expression it was computed from, and every
+same-named file it overrode, with that file's value. Findings about a config value repeat that location. The load notes
+flag disagreements with the build: a header in a config module that no call lists, an override that drops a key its
+default defined, and a name defined in two headers the build uses.</p>
 
 <h2 id="rate-groups">Rate groups</h2>
 <p>Rate groups should follow rate-monotonic priorities: a faster group gets a higher priority. Rates are derived from

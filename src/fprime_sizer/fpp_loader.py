@@ -7,10 +7,12 @@ This is the only module that uses the ``fpp`` bindings (package
 from __future__ import annotations
 
 import math
+import re
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 
-from . import config_headers, cppexpr, prune
+from . import config_registry, config_headers, cppexpr, prune
+from .config_registry import display_path
 from .model import AsyncPort, BufferBin, BufferPool, ComQueueConfig, ComQueueEntry, Connection, Deployment, Instance, ParamInfo, RateGroup
 from .project import ProjectLayout, collect_cpp_files, collect_fpp_files
 
@@ -152,6 +154,40 @@ class _Loader:
                 result = self.header_values[short]
         self._const_cache[key] = result
         return result
+
+    def constant_source(self, name: str, registry: "config_registry.ConfigRegistry") -> Optional[dict[str, Any]]:
+        """Where the FPP constant ``name`` is defined, and the same-named config files that definition replaced."""
+        try:
+            sym = self.m.lookup(name.replace("::", "."))
+            loc = sym.definition.location
+            file, line = str(getattr(loc, "uri", "") or ""), int(getattr(loc, "line", 0) or 0) + 1  # Loc lines are 0-based
+        except Exception:
+            return None
+        if file.startswith("file://"):
+            file = file[len("file://"):]
+        if not file:
+            return None
+        short = name.split(".")[-1]
+        pat = re.compile(r"^\s*(?:dictionary\s+)?constant\s+" + re.escape(short) + r"\s*=\s*([^\n#@]+?)\s*(?:(?:#|@<).*)?$", re.M)
+
+        def defn(path: Path) -> Optional[tuple[str, int]]:
+            try:
+                text = path.read_text(errors="ignore")
+            except OSError:
+                return None
+            m = pat.search(text)
+            return (m.group(1), text.count("\n", 0, m.start()) + 1) if m else None
+
+        here = defn(Path(file))
+        src: dict[str, Any] = {"kind": "fpp", "file": file, "line": here[1] if here else line, "expr": here[0] if here else "", "overrides": [], "also": []}
+        cf = registry.chain_of(Path(file))
+        if cf:
+            for r in reversed(cf.replaced):
+                old = defn(r.path)
+                if old:
+                    src["overrides"].append({"file": str(r.path), "line": old[1], "expr": old[0],
+                                             "value": cppexpr.evaluate(old[0], lambda n: self.lookup_int(n))})
+        return src
 
     def _enum_count(self, name: str) -> Optional[int]:
         try:
@@ -307,7 +343,8 @@ def load(layout: ProjectLayout, topology: Optional[str] = None, excludes: Iterab
     ld = _Loader(model, layout)
 
     # C++ config headers (their values can reference FPP constants, and vice versa for phase code)
-    header_values, header_sources = config_headers.read_config(layout.config_search_dirs(), lambda n: ld.lookup_int(n))
+    registry = layout.config_registry()
+    header_values, header_sources = config_headers.resolve(registry, lambda n: ld.lookup_int(n))
     ld.header_values = header_values
 
     top = _select_topology(model, layout, topology)
@@ -322,14 +359,37 @@ def load(layout: ProjectLayout, topology: Optional[str] = None, excludes: Iterab
     dep.notes += layout.notes
     if n_pruned:
         dep.notes.append(f"Skipped {n_pruned} .fpp files the deployment does not reference (--no-prune to keep them)")
+    dep.notes += registry.notes
     for name in FPP_CONSTANTS:
         v = ld.lookup_int(name)
         if v is not None:
             dep.constants[name] = v
+            src = ld.constant_source(name, registry)
+            if src:
+                dep.config_sources[name] = src
     dep.config = {k: v for k, v in header_values.items() if k in config_headers.KNOWN_KEYS or k.startswith(("CMD_", "TLMCHAN", "PRMDB", "BUFFERMGR", "FILEDOWNLINK", "TELEM_ID"))
                   or k == "POSIX_THREADS_USE_LINUX_PRIORITIES"}
-    dep.config_sources = {k: header_sources.get(k, "") for k in dep.config}
-    headers = [f for d in layout.config_search_dirs() for f in sorted(list(d.glob("*.hpp")) + list(d.glob("*.h")))]
+    for k in dep.config:
+        if k in header_sources:
+            dep.config_sources[k] = header_sources[k]
+    for k, src in dep.config_sources.items():
+        src["display"] = display_path(src["file"], layout)
+        for o in src.get("overrides", []):
+            o["display"] = display_path(o["file"], layout)
+        src["also"] = [display_path(a, layout) for a in src.get("also", [])]
+        if src["also"]:
+            dep.notes.append(f"{k} is defined in more than one configuration header the build uses: {src['display']} and "
+                             f"{', '.join(src['also'])}. The analysis uses {src['display']}; check which one the build includes.")
+    used = set(dep.config) | set(config_headers.KNOWN_KEYS)
+    for key, now, old in config_headers.dropped_keys(registry, used):
+        dep.notes.append(f"{display_path(now, layout)} replaces {display_path(old, layout)} as a whole but does not define {key}: "
+                         "the F´ build does not merge the default's value in.")
+    for f in registry.unregistered:
+        keys = sorted(set(config_headers.parse_file(f)) & used)
+        if keys:
+            dep.notes.append(f"{display_path(f, layout)} defines {', '.join(keys)} but no register_fprime_config call lists it, "
+                             "so the F´ build does not use it (nor does this analysis).")
+    headers = registry.winning_files(config_registry.HEADER_SUFFIXES)
     dep.inputs = sorted({str(Path(f).resolve()) for f in [*files, *collect_cpp_files(layout), *headers,
                                                          *([layout.settings_file] if layout.settings_file else [])]})
 

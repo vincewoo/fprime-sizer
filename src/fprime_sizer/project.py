@@ -8,7 +8,10 @@ import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterable, Optional
+from typing import TYPE_CHECKING, Any, Iterable, Optional
+
+if TYPE_CHECKING:  # pragma: no cover
+    from .config_registry import ConfigRegistry
 
 SKIP_DIR_NAMES = {
     ".git", "test", "tests", "docs", "node_modules", "__pycache__", ".venv", "venv",
@@ -35,6 +38,14 @@ class ProjectLayout:
     toolchain: Optional[str] = None
     override_dirs: list[Path] = field(default_factory=list)  # CONFIGURATION_OVERRIDES dirs, nearest deployment first
     library_config_dirs: list[Path] = field(default_factory=list)  # library default config dirs
+    _registry: Any = field(default=None, repr=False, compare=False)
+
+    def config_registry(self) -> "ConfigRegistry":
+        """Which file supplies each configuration file name, as the F´ build assembles it (computed once)."""
+        if self._registry is None:
+            from .config_registry import build
+            self._registry = build(self)
+        return self._registry
 
     @property
     def default_config_dir(self) -> Optional[Path]:
@@ -263,10 +274,6 @@ def _walk_fpp(root: Path, skip: set[Path], deployment: Path, excludes: list[str]
 
 
 _INCLUDE = re.compile(r'^\s*include\s+"([^"]+)"', re.M)
-_OVERRIDES_BLOCK = re.compile(r"CONFIGURATION_OVERRIDES\b(.*?)(?=\b(?:AUTOCODER_INPUTS|HEADERS|SOURCES|DEPENDS|INTERFACE|REQUIRES)\b|\))", re.S)
-_FPP_NAME = re.compile(r'"[^"]*?([\w.\-]+\.fpp)"')
-
-
 def _included_fpp(files: list[Path]) -> set[Path]:
     """.fpp files pulled in by an ``include "x.fpp"`` directive; they are fragments, not standalone inputs."""
     inc: set[Path] = set()
@@ -279,44 +286,6 @@ def _included_fpp(files: list[Path]) -> set[Path]:
             if rel.endswith(".fpp"):
                 inc.add((f.parent / rel).resolve())
     return inc
-
-
-def _declared_overrides(files: list[Path]) -> dict[Path, set[str]]:
-    """Directory -> .fpp names listed under CONFIGURATION_OVERRIDES in its CMakeLists.txt."""
-    out: dict[Path, set[str]] = {}
-    for d in {f.parent for f in files}:
-        cm = d / "CMakeLists.txt"
-        try:
-            text = cm.read_text(errors="ignore")
-        except OSError:
-            continue
-        names = {n for block in _OVERRIDES_BLOCK.findall(text) for n in _FPP_NAME.findall(block)}
-        if names:
-            out[d] = names
-    return out
-
-
-def _apply_declared_overrides(files: list[Path], upstream: list[Path], deployment: Path) -> list[Path]:
-    """A file listed under CONFIGURATION_OVERRIDES replaces same-named files elsewhere (F´ build semantics).
-
-    Several override sets may name the same file (library and project): project beats library, then the one
-    closest to the deployment wins.
-    """
-    declared = _declared_overrides(files)
-    present = {f for f in files}
-    winners: dict[str, Path] = {}
-
-    def rank(p: Path) -> tuple[int, int]:
-        in_lib = any(u in p.parents for u in upstream)
-        shared = len(os.path.commonpath([str(p.parent), str(deployment)]).split(os.sep))
-        return (0 if in_lib else 1, shared)
-
-    for d, names in declared.items():
-        for n in names:
-            f = d / n
-            if f in present and (n not in winners or rank(f) > rank(winners[n])):
-                winners[n] = f
-    return [f for f in files if f.name not in winners or winners[f.name] == f]
 
 
 def collect_fpp_files(layout: ProjectLayout, excludes: Iterable[str] = (), extra: Iterable[str | Path] = ()) -> list[Path]:
@@ -354,23 +323,23 @@ def collect_fpp_files(layout: ProjectLayout, excludes: Iterable[str] = (), extra
             chosen[key] = f
     files = [f for f in files if (k := _platform_key(f)) is None or chosen[k] == f]
 
-    upstream_roots = [r.resolve() for r in ([layout.fprime_root] if layout.fprime_root else []) + list(layout.library_dirs)]
-    files = _apply_declared_overrides(files, upstream_roots, dep.resolve())
+    # Configuration files: keep only the file the F´ build would use for each name (CONFIGURATION_OVERRIDES and a
+    # settings.ini config_directory replace same-named files as a whole; see config_registry).
+    reg = layout.config_registry()
+    losers = reg.losers()
+    files = [f for f in files if f not in losers]
     included = _included_fpp(files)
     files = [f for f in files if f not in included]
-
-    # Config: project config dir overrides same-named files from default/config and from
-    # framework/library trees (e.g. Svc/Subtopologies/CdhCore/CdhCoreConfig/CdhCoreConfig.fpp).
-    default_cfg = layout.default_config_dir
-    if layout.config_dir and layout.config_dir.is_dir() and default_cfg and layout.config_dir != default_cfg:
+    if layout.config_dir and layout.config_dir.is_dir():
         cfg = layout.config_dir.resolve()
-        override = {p.name for p in cfg.rglob("*.fpp")}
-        upstream = [r.resolve() for r in ([layout.fprime_root] if layout.fprime_root else []) + list(layout.library_dirs)]
-        files = [f for f in files
-                 if not (f.name in override and f.parent != cfg and any(u in f.parents for u in upstream))]
-        for p in sorted(layout.config_dir.rglob("*.fpp")):
-            if p.resolve() not in seen:
-                files.append(p.resolve())
+        for p in sorted(cfg.rglob("*.fpp")):
+            p = p.resolve()
+            cf = reg.chain_of(p)
+            if p in seen or p in losers or p in files or _is_template_name(p.name):
+                continue
+            if cf is None and any(m == cfg or m in cfg.parents or cfg in m.parents for m in reg.modules):
+                continue  # in a registered config module but not listed: not part of the build
+            files.append(p)
     for e in extra:
         p = Path(e).resolve()
         if p not in seen:
