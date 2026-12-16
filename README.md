@@ -46,7 +46,7 @@ Config values are resolved like the F´ build does: only files listed by `regist
 libraries → project). Subtopology configs (`<Name>Config.fpp`) and project or deployment config modules (e.g.
 `<Deployment>/project/config`) follow the same rules. The report and `-v` output show each value's defining file and line
 and the defaults it overrides, where each instance's queue depth, stack size and priority come from, and every config
-module found. The report's config table can be filtered by name, file or value, or narrowed to overridden values.
+module found. The report's config table can be filtered by name, file or value, or narrowed to the values an override actually changed.
 
 With a configured build directory (`fprime-util generate`; found automatically as `build-fprime-automatic-<toolchain>`,
 or passed with `--build-dir`), the configuration files and the topology's FPP file list are taken from what the build

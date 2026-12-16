@@ -58,7 +58,8 @@ to the report's URL to open that tab, for example in a review comment. A single 
   <li><strong>Memory used by sized resources</strong>: one stacked bar per subtopology, split into queues, stacks,
   buffer pools, ComQueue, the telemetry store and frame buffers. Hover a segment for its value; <em>Table view</em> lists every entry.</li>
   <li><strong>Findings</strong>: every finding, filterable by severity and category. Each shows the rule ID, the current
-  and suggested value (for example <code>768 → 1,024 B</code>), the explanation, and the basis for the estimate.
+  and suggested value (for example <code>768 → 1,024 B</code>), the explanation, and the basis for the estimate. When the finding sizes a config value, a <em>set in</em> line names the constant
+  or header and the file and line it comes from, so you know what to edit.
   Click a finding to open the tab that sizes its target, with the row or card scrolled into view and outlined.
   Three or more findings of the same rule and severity collapse into one expandable row (<em>Group repeated findings</em>
   turns this off). <strong>Copy hint</strong> copies a hints-file entry that accepts the finding, or answers it when the
@@ -73,7 +74,7 @@ passive, buffer pool); nodes with findings get a red or yellow outline and show 
 (<code>Q 8 → 20</code>). Solid blue edges are async calls, gray edges are sync calls, and dashed orange edges are buffer flows.</p>
 <ul>
   <li><strong>Click an instance</strong> to highlight its neighbours and open its sizing in the side panel: queue size and
-  message size, the queue burst model (which async inputs contribute how many messages, and what happens when the
+  message size, each with one line naming the constant it comes from (↺ when an override changed its value), the queue burst model (which async inputs contribute how many messages, and what happens when the
   queue is full), findings, pool bins, ComQueue entries and every connection.</li>
   <li><strong>Errors</strong> and <strong>Warnings</strong> highlight the instances with a finding of that severity
   (the count is the number of instances) and fade the rest; turn on both to see either. Click a highlighted
@@ -196,13 +197,14 @@ PrmDb entries against parameters, and each <code>FW_*_BUFFER_MAX_SIZE</code> aga
 constants, C++ header values, subtopology configs (<code>CdhCoreConfig.QueueSizes.*</code>, <code>ComCcsdsConfig.BuffMgr.*</code>, …)
 and project configs. Each shows the file and line the build takes it from (after <code>CONFIGURATION_OVERRIDES</code>), its
 expression, and the defaults it overrides with their values. Rows are grouped by defining file, project files first. Type
-in the filter box to search by name, file or value (every word must match), or tick <em>only values that override another
-file</em> to see just what your project changed. <strong>Configuration modules</strong> lists every
+in the filter box to search by name, file or value (every word must match), or tick <em>only values an override changed</em> to see just
+the values your project changed (an override that repeats the default's value is not counted). <strong>Configuration modules</strong> lists every
 <code>register_fprime_config</code> found, in the order the build processes them, and marks files replaced by a later
 registration: if a config directory of yours is missing there, the analysis did not find it.</p>
-<p>The Queues tab and the topology's instance panel show where each instance's queue depth, stack size, priority and CPU
-come from: the constant the instance names (e.g. a subtopology's <code>QueueSizes</code> entry) and its file and line, or the
-instance definition when it uses a literal.</p>
+<p>The Queues tab's <strong>Depth from</strong> column names the constant each instance's queue depth comes from
+(e.g. a subtopology's <code>QueueSizes</code> entry), with its file and line on hover, or the instance definition when it
+uses a literal; ↺ marks a value an override changed. The topology's instance panel shows the same for queue size, stack size
+and priority, one line under each value. The framework tables have a <strong>Defined at</strong> column.</p>
 
 <h2 id="assumptions">Assumptions</h2>
 <figure><img src="assets/img/about.webp" width="1280" height="800" loading="lazy" alt="Assumptions tab.">
