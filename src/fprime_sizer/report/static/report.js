@@ -210,12 +210,15 @@
     return `<div class="finding${go}"><div>${sevBadge(f.severity)}${changeBadge(i)}<div class="meta">${esc(f.rule)} · ${esc(f.category)}${f.evidence !== "static" ? " · " + esc(f.evidence) : ""}</div></div>
       <div><div class="ttl">${esc(f.title)} <span class="meta mono">${esc(f.target)}</span></div><div class="msg">${esc(f.message)}</div>${f.rationale ? `<div class="why">${esc(f.rationale)}</div>` : ""}${(f.config_refs || []).map((r) => `<div class="why where">${esc(r.key)} ${whereHTML(r)}</div>`).join("")}${hintHTML(f, (opts || {}).noPath ? null : i)}</div>${cs}</div>`;
   }
+  // True when an override actually changes the value (a whole replaced file also repeats unchanged values).
+  const changes = (src, value) => (src.overrides || []).some((o) => o.value == null || value == null || o.value !== value);
   // Where an instance's queue size / stack size / priority comes from: the constant it names, and its file and line.
   function sizeSrcHTML(i, attr) {
     const s = ((instByName[i] || {}).size_sources || {})[attr];
     if (!s) return "–";
-    const ov = (s.overrides || []).length ? ` <span class="small" title="${esc(s.overrides.map((o) => `${o.display}:${o.line} = ${o.value != null ? o.value : o.expr}`).join("\n"))}">(overrides ${s.overrides.length})</span>` : "";
-    return (s.key ? `<span class="mono small">${esc(s.key)}</span><br>` : "") + `<span class="mono small" title="${esc(s.file)}">${esc(s.display)}:${s.line}</span>${ov}`;
+    const tip = `${s.display}:${s.line}` + (s.overrides || []).map((o) => `\noverrides ${o.display}:${o.line} = ${o.value != null ? o.value : o.expr}`).join("");
+    const v = (instByName[i] || {})[attr];
+    return `<span class="mono small" title="${esc(tip)}">${esc(s.key || `${s.display.split("/").pop()}:${s.line}`)}${changes(s, v) ? ' <span title="overrides a different value">↺</span>' : ""}</span>`;
   }
   // Where a config value is defined (as the F´ build resolves overrides), and what it replaced.
   function whereHTML(src, long) {
@@ -346,7 +349,7 @@
   const queues = D.items.filter((i) => i.category === "queue").sort((a, b) => statusOrder[a.status] - statusOrder[b.status] || a.target.localeCompare(b.target));
   $("#queues-body").innerHTML = itemTable(queues, {
     first: "Instance", click: true, labelFn: (i) => i.target,
-    extraHead: "<th>Kind</th><th class=\"num\">Msg size</th><th>Depth defined at</th>" + (P.length ? "<th>Paths</th>" : ""),
+    extraHead: "<th>Kind</th><th class=\"num\">Msg size</th><th title='The constant the queue depth comes from; hover for its file and what it overrides'>Depth from</th>" + (P.length ? "<th>Paths</th>" : ""),
     extraCell: (i) => `<td>${esc(i.extra.kind)}</td><td class="num">${fmtB(i.extra.msg_size)}</td><td>${sizeSrcHTML(i.target, "queue_size")}</td>` + (P.length ? `<td>${pathLinks(pathsThrough(i.target), true, short(i.target))}</td>` : ""),
   });
   wireClicks($("#queues-body"));
@@ -455,7 +458,7 @@
     first: "Setting", extraHead: "<th>Defined at</th>",
     extraCell: (i) => `<td class="small">${whereHTML(srcOf(i.target) && { ...srcOf(i.target), value: i.current }, true)}</td>`,
   });
-  const cfgRow = (k, v, kind) => { const s = srcOf(k); return `<tr data-q="${esc((k + " " + (s ? s.display : "") + " " + v).toLowerCase())}" data-ov="${s && (s.overrides || []).length ? 1 : 0}"><td class="mono">${esc(k)}</td><td class="num">${fmt(v)}</td><td class="small" style="white-space:nowrap">${kind}</td><td class="small">${s ? whereHTML({ ...s, value: v }, true) : "–"}</td></tr>`; };
+  const cfgRow = (k, v, kind) => { const s = srcOf(k); return `<tr data-q="${esc((k + " " + (s ? s.display : "") + " " + v).toLowerCase())}" data-ov="${s && changes(s, v) ? 1 : 0}"><td class="mono">${esc(k)}</td><td class="num">${fmt(v)}</td><td class="small" style="white-space:nowrap">${kind}</td><td class="small">${s ? whereHTML({ ...s, value: v }, true) : "–"}</td></tr>`; };
   const cfgEntries = [...Object.entries(D.constants).map(([k, v]) => [k, v, "FPP constant"]), ...Object.entries(D.config).map(([k, v]) => [k, v, "C++ header"])];
   const byFile = {};
   for (const e of cfgEntries) { const s = srcOf(e[0]); const f = s ? s.display : "(location unknown)"; (byFile[f] = byFile[f] || []).push(e); }
@@ -463,7 +466,7 @@
   $("#config").innerHTML = (dep.build_dir ? `<p class="hint">Read as built in <span class="mono">${esc(dep.build_dir)}</span>: each value comes from the configuration file that build compiled, shown as the source file it was copied from.${(dep.build_checks || []).length ? ` <b>${dep.build_checks.length} file(s) differ from the source-tree resolution</b>; see the K001/K002 findings.` : " Every configuration file matches the source-tree resolution."}</p>` : "") +
     `<p class="hint">Each value comes from the file the F´ build uses: a <code>CONFIGURATION_OVERRIDES</code> file replaces the same-named file from F´, a library or a subtopology as a whole, and the last registration wins (platform → framework → libraries → project). Grouped by defining file, project files first. Hover a path for the full path.</p>` +
     `<div class="filters"><input type="search" id="config-filter" placeholder="Filter by name, file or value…" aria-label="Filter configuration values">` +
-    `<label class="small"><input type="checkbox" id="config-ov"> only values that override another file</label> <span class="small" id="config-count"></span></div>` +
+    `<label class="small"><input type="checkbox" id="config-ov"> only values an override changed</label> <span class="small" id="config-count"></span></div>` +
     `<table class="t" id="config-table"><thead><tr><th>Name</th><th class="num">Value</th><th>Kind</th><th>Defined at</th></tr></thead><tbody>` +
     fileOrder.map((f) => `<tr class="grp"><td colspan="4" class="mono small"><b>${esc(f)}</b> <span class="small">(${byFile[f].length})</span></td></tr>` +
       byFile[f].sort((x, y) => x[0].localeCompare(y[0])).map(([k, v, kind]) => cfgRow(k, v, kind)).join("")).join("") + "</tbody></table>";
@@ -784,14 +787,19 @@
     const cnt = (o) => `${o.n_commands} cmds · ${o.n_channels} channels · ${o.n_events} events · ${o.n_params} params`;
     let h = `<h3>${esc(i.name)}</h3><div class="small">${esc(i.component)} · ${esc(i.kind)}${i.location ? ` · <span class="mono">${esc(i.location.split("/").slice(-2).join("/"))}</span>` : ""}</div>`;
     h += `<div class="kv">`;
-    if (i.queue_size != null) h += `<div>Queue</div><div>${i.queue_size} msgs × ${fmtB(i.msg_size)}${q ? ` · ${statusBadge(q.status)}` : ""}</div>`;
+    // Each value carries one short line naming the constant it comes from (file and overrides on hover).
+    const via = (attr) => {
+      const s = (i.size_sources || {})[attr];
+      if (!s || !s.key) return "";
+      const tip = `${s.display}:${s.line}` + (s.overrides || []).map((o) => `\noverrides ${o.display}:${o.line} = ${o.value != null ? o.value : o.expr}`).join("");
+      return `<div class="small mono via" title="${esc(tip)}">${esc(s.key)}${changes(s, i[attr]) ? " ↺" : ""}</div>`;
+    };
+    if (i.queue_size != null) h += `<div>Queue</div><div>${i.queue_size} msgs × ${fmtB(i.msg_size)}${q ? ` · ${statusBadge(q.status)}` : ""}${via("queue_size")}</div>`;
     if (q) h += `<div>Needed</div><div>${fmt(q.needed)} → suggest <b>${fmt(q.suggested)}</b></div>`
       + (q.risk_suggested ? `<div>At risk</div><div>can overflow below <b>${fmt(q.risk_suggested)}</b> (see findings)</div>` : "")
       + `<div>Queue RAM</div><div>${fmtB(q.memory_current)} (at suggested ${fmtB(q.memory_suggested)})</div>`;
-    if (i.stack_size != null) h += `<div>Stack</div><div>${fmtB(i.stack_size)}</div>`;
-    if (i.priority != null) h += `<div>Priority</div><div>${i.priority}${i.cpu != null ? ` · cpu ${i.cpu}` : ""}</div>`;
-    const srcs = ["queue_size", "stack_size", "priority", "cpu"].filter((a) => (i.size_sources || {})[a]);
-    if (srcs.length) h += `<div>Defined at</div><div>${srcs.map((a) => `<div><span class="small">${a.replace("_size", "")}:</span> ${sizeSrcHTML(name, a)}</div>`).join("")}</div>`;
+    if (i.stack_size != null) h += `<div>Stack</div><div>${fmtB(i.stack_size)}${via("stack_size")}</div>`;
+    if (i.priority != null) h += `<div>Priority</div><div>${i.priority}${i.cpu != null ? ` · cpu ${i.cpu}` : ""}${via("priority")}</div>`;
     h += `<div>Dictionary</div><div>${cnt(i)}</div></div>`;
     if (fs.length) h += `<h3>Findings</h3>` + fs.map((f) => `<div style="margin-bottom:8px">${sevBadge(f.severity)} <b>${esc(f.title)}</b><div>${esc(f.message)}</div>${f.suggested != null ? `<div>Suggested: <b>${fmt(f.suggested)}</b> ${esc(f.unit)}</div>` : ""}</div>`).join("");
     const through = byWorst(pathsThrough(name));
