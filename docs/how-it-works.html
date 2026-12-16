@@ -97,7 +97,7 @@ the same name under <code>CONFIGURATION_OVERRIDES</code>. Config modules are fou
 framework, the libraries, the project and the deployment (also when the deployment is outside the project root), with file
 lists given literally or through <code>set()</code>, <code>list(APPEND)</code> or <code>file(GLOB)</code> variables of the same file.</p>
 <p>The report shows where each value is defined (file and line), the expression it was computed from, and every
-same-named file it overrode, with that file's value. Findings about a config value repeat that location. The load notes
+same-named file it overrode, with that file's value. A finding repeats that location only for the setting it sizes (a queue finding names the queue-size constant, a pool finding the bin's size or count), not every config value of the instance. The load notes
 flag disagreements with the build: a header in a config module that no call lists, an override that drops a key its
 default defined, and a name defined in two headers the build uses.</p>
 
