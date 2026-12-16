@@ -97,7 +97,7 @@ class _Analyzer:
             return
         f = Finding(rule, severity, category, target, title, message, **kw)
         if not f.config_refs:
-            f.config_refs = self.config_refs(f"{target} {title} {message}")
+            f.config_refs = self.config_refs(f)
         if not f.hint:
             f.hint = ignore_hint(f)
         self.r.findings.append(f)
@@ -111,13 +111,59 @@ class _Analyzer:
         if nbytes:
             self.r.memory.append({"group": group, "category": category, "target": target, "bytes": int(nbytes), "suggested": suggested})
 
-    def config_refs(self, text: str) -> list[dict[str, Any]]:
-        """Where each config value named in ``text`` is defined (see Deployment.config_sources)."""
-        refs = []
-        for key, src in self.dep.config_sources.items():
-            short = key.split(".")[-1]
-            if re.search(r"(?<![\w.])" + re.escape(key) + r"(?!\w)", text) or (short != key and re.search(r"\b" + re.escape(short) + r"\b", text)):
-                refs.append({"key": key, "value": self.const(key), **{k: src.get(k) for k in ("kind", "file", "line", "display", "expr", "overrides", "also")}})
+    # Which instance setting a finding is about, by rule (rules not listed only get constants their text names in full).
+    _RULE_SETTING = {"Q001": "queue_size", "Q002": "queue_size", "Q003": "queue_size", "Q005": "queue_size",
+                     "Q006": "queue_size", "R001": "priority", "R004": "priority"}
+    # Buffer-pool rules: which bin dimension they size.
+    _RULE_BINS = {"B001": "size", "B002": "size", "B004": "size", "B003": "count", "B006": "count", "B007": "count",
+                  "B008": "count"}
+
+    def _ref(self, key: str, value: Any = None) -> Optional[dict[str, Any]]:
+        src = self.dep.config_sources.get(key)
+        if not src:
+            return None
+        return {"key": key, "value": self.const(key) if value is None else value,
+                **{k: src.get(k) for k in ("kind", "file", "line", "display", "expr", "overrides", "also")}}
+
+    def config_refs(self, f: Finding) -> list[dict[str, Any]]:
+        """Where the settings a finding is about are defined (see Deployment.config_sources).
+
+        Only what the finding sizes: a queue finding gets the instance's queue size constant, a rate group priority
+        finding the priorities involved, a buffer pool finding the bin sizes or counts involved, and any finding the
+        configuration values its text names in full. Not every constant that shares a word with the text.
+        """
+        keys: list[tuple[str, Any]] = []
+        setting = self._RULE_SETTING.get(f.rule)
+        if setting:
+            names = [f.target]
+            if setting == "priority":  # the other rate group or thread the finding compares with
+                names += [n for n in self.dep.instances if n != f.target and re.search(r"(?<![\w.])" + re.escape(n) + r"(?!\w)", f.message)]
+            for n in names:
+                inst = self.dep.instances.get(n)
+                src = (inst.size_sources.get(setting) if inst else None) or {}
+                if src.get("key"):
+                    keys.append((src["key"], getattr(inst, setting)))
+        dim = self._RULE_BINS.get(f.rule)
+        pool = next((p for p in self.dep.pools if p.instance == f.target), None) if dim else None
+        if pool:
+            bins = [b for b in pool.bins if f.current is not None and getattr(b, dim) == f.current] or pool.bins
+            for b in bins:
+                expr = (getattr(b, f"{dim}_expr", "") or "").replace("::", ".").strip()
+                if expr in self.dep.config_sources:
+                    keys.append((expr, getattr(b, dim)))
+        text = f"{f.target} {f.title} {f.message}"
+        for key in self.dep.config_sources:
+            short = key.rsplit(".", 1)[-1]
+            # a constant named in full, or the finding's own target (e.g. RECORD_VALUE_SIZE for M012)
+            if re.search(r"(?<![\w.])" + re.escape(key) + r"(?!\w)", text) or (short != key and f.target == short):
+                keys.append((key, None))
+        refs, seen = [], set()
+        for key, value in keys:
+            if key not in seen:
+                seen.add(key)
+                r = self._ref(key, value)
+                if r:
+                    refs.append(r)
         return refs
 
     def const(self, name: str, default: Optional[int] = None) -> Optional[int]:

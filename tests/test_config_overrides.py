@@ -130,3 +130,17 @@ def test_deployment_outside_the_project_root_is_searched(tmp_path):
     lay = discover(outside, project_root=root / "proj", fprime_root=root / "fw")
     reg = lay.config_registry()
     assert reg.winner("CommandDispatcherImplCfg.hpp") == (outside / "DepConfig" / "CommandDispatcherImplCfg.hpp").resolve()
+
+
+def test_findings_only_reference_the_setting_they_size():
+    """A queue finding names the instance (whose name also ends its stack/priority constants): only the queue size."""
+    from fprime_sizer.analysis import _Analyzer
+    from fprime_sizer.hints import Options
+
+    a = _Analyzer(_dep(), Options(), None)
+    a.find("Q002", "info", "queue", "Sub.worker", "Queue much larger than needed",
+           "Sub.worker queue holds 42 messages; worker needs 2.")
+    assert [r["key"] for r in a.r.findings[-1].config_refs] == ["SubConfig.QueueDepth"]
+    # a rule without a mapped setting gets only constants named in full
+    a.find("C004", "info", "comqueue", "Sub.worker", "x", "QueueDepth entry for worker")
+    assert a.r.findings[-1].config_refs == []
