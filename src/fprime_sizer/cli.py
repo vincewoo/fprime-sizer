@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import argparse
 import sys
+from pathlib import Path
 from typing import Optional, Sequence
 
 from rich.console import Console
 from rich.markup import escape
 
-from . import __version__, baseline, provenance, telemetry
+from . import __version__, baseline, events, provenance, telemetry
 from .analysis import analyze
 from .fpp_loader import FppError, load
 from .hints import Options, load_hints, parse_size
@@ -34,7 +35,9 @@ def build_parser() -> argparse.ArgumentParser:
     a.add_argument("--exclude", action="append", default=[], help="glob of .fpp files to skip (repeatable)")
     a.add_argument("--no-prune", action="store_true", help="analyze every .fpp file found instead of only those the deployment reaches")
     a.add_argument("--fpp", action="append", default=[], help="extra .fpp file to include (repeatable)")
-    a.add_argument("--telemetry", "-t", action="append", default=[], help="GDS log dir or channel.log/CSV file (repeatable)")
+    a.add_argument("--telemetry", "-t", action="append", default=[],
+                   help="GDS log dir or channel.log/CSV file (repeatable); a directory's event.log is read too")
+    a.add_argument("--events", "-e", action="append", default=[], help="GDS event.log/CSV file or log dir (repeatable)")
     a.add_argument("--hints", help="TOML hints file refining the sizing model")
     a.add_argument("--margin", type=float, help="safety factor applied to estimates (default 1.25)")
     a.add_argument("--ram-budget", metavar="SIZE", help="RAM the target has for the sized resources, e.g. 512K or 2MiB: "
@@ -72,9 +75,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             err.print("[yellow]warning:[/] F´ framework not found; pass --fprime-root (analysis will likely fail)")
         dep = load(layout, args.topology, args.exclude, args.fpp, prune_unused=not args.no_prune)
         tel = telemetry.load(args.telemetry) if args.telemetry else None
+        events.find_files(args.events)  # raises for a missing --events path
+        ev_paths = args.events + [p for p in args.telemetry if Path(p).is_dir()]  # a GDS log dir holds event.log too
+        evs = events.load(ev_paths, strict=False) if ev_paths else None
         if not args.no_provenance:
             dep.provenance = provenance.collect([*dep.inputs, *([args.hints] if args.hints else [])])
-        result = analyze(dep, opts, tel)
+        result = analyze(dep, opts, tel, evs)
         if args.baseline:
             base = baseline.load(args.baseline)
             other = (base.get("deployment") or {}).get("topology")

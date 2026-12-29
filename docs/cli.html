@@ -61,7 +61,8 @@ that contains exactly one deployment, that one is used.</p>
 <h2 id="analysis">Analysis</h2>
 <div class="table-wrap"><table>
 <tr><th>Option</th><th>Meaning</th></tr>
-<tr><td><code>-t</code>, <code>--telemetry PATH</code></td><td>GDS log directory, <code>channel.log</code> or CSV export (repeatable). See <a href="telemetry.html">Runtime telemetry</a>.</td></tr>
+<tr><td><code>-t</code>, <code>--telemetry PATH</code></td><td>GDS log directory, <code>channel.log</code> or CSV export (repeatable). A directory's <code>event.log</code> is read too. See <a href="telemetry.html">Runtime telemetry</a>.</td></tr>
+<tr><td><code>-e</code>, <code>--events PATH</code></td><td>GDS <code>event.log</code>, CSV export or log directory (repeatable). See <a href="telemetry.html#event-logs">Event logs</a>.</td></tr>
 <tr><td><code>--hints FILE</code></td><td>TOML hints file. See <a href="hints.html">Hints file</a>.</td></tr>
 <tr><td><code>--margin X</code></td><td>Safety factor applied to estimates (default 1.25)</td></tr>
 <tr><td><code>--ram-budget SIZE</code></td><td>RAM the target has for the sized resources, in bytes or with a K, M or G suffix (<code>512K</code>, <code>2MiB</code>). An estimate over it is an error (M014), within 10 % of it a warning (M015). The report shows the estimate against it. The hints file's <code>ram_budget</code> sets the same</td></tr>

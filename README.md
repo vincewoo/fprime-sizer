@@ -11,7 +11,8 @@ config headers, and checks the size settings that are easy to get wrong:
 - thread stack sizes: OS defaults, POSIX rounding, and measured use when you supply it
 
 It suggests a size for each setting and estimates the deployment's RAM, optionally against a RAM budget. It can also take **runtime telemetry** from a
-GDS log (high-water marks, drops, cycle slips) to confirm or tighten those suggestions.
+GDS log (high-water marks, drops, cycle slips) to confirm or tighten those suggestions, and the GDS **event log**, whose warnings
+(failed buffer allocations, queue overflows, full tables, late health pings) show which limits a real run actually hit.
 
 Output formats: a terminal summary, JSON (for CI), and a self-contained, offline **interactive HTML report**. The report has a
 topology graph, a Paths view that lays out one uplink, downlink, buffer, message or rate group route at a time (or a wiring trace from any instance), queue, buffer-pool, ComQueue and
@@ -21,8 +22,8 @@ rate-group views, a memory breakdown and all findings.
 
 See [`examples/ref-report.html`](examples/ref-report.html) (F´'s upstream `Ref` deployment) and
 [`examples/ref-undersized-report.html`](examples/ref-undersized-report.html). The second one is `Ref` with deliberate sizing
-mistakes, analyzed together with **synthetic** telemetry ([`examples/synthetic-channel.log`](examples/synthetic-channel.log),
-made up for the demo). `python examples/make_examples.py <fprime-checkout>` regenerates both.
+mistakes, analyzed together with **synthetic** telemetry and GDS events ([`examples/synthetic-channel.log`](examples/synthetic-channel.log),
+[`examples/synthetic-event.log`](examples/synthetic-event.log), made up for the demo). `python examples/make_examples.py <fprime-checkout>` regenerates both.
 
 ## Install
 
@@ -58,7 +59,8 @@ analysis reports it and uses what was built.
 | Option | Meaning |
 |---|---|
 | `--topology NAME` | Topology to analyze (default: the deployment's top-level topology) |
-| `-t, --telemetry PATH` | GDS `channel.log`, a CSV export, or a log directory (repeatable) |
+| `-t, --telemetry PATH` | GDS `channel.log`, a CSV export, or a log directory (repeatable). A directory's `event.log` is read too |
+| `-e, --events PATH` | GDS `event.log`, a CSV export, or a log directory (repeatable) |
 | `--hints FILE` | TOML hints file (see below) |
 | `--margin X` | Safety factor applied to estimates (default 1.25) |
 | `--ram-budget SIZE` | RAM the target has for the sized resources (`512K`, `2MiB`, bytes): over it is an error (M014), within 10 % a warning (M015) |
@@ -87,6 +89,30 @@ Pass the GDS log directory (it looks for `**/channel.log` and `*channel*.csv`) o
 
 Telemetry from a short or quiet run understates the worst case. Use logs from stressful operations (file downlink,
 sequences, fault responses).
+
+### Event logs
+
+GDS writes events to `event.log` next to `channel.log`, so `--telemetry logs/` reads both; `--events` takes event logs on
+their own. All four GDS layouts are read (plain, `--verbose`, `--csv` and both). A warning event means a limit was hit
+during the run, so each known one becomes a finding (E001–E012) and is attached to the findings that predicted it: a
+B003 "too few buffers" warning on a pool that also logged `NoBuffsAvailable` shows `static+events` and lists the events.
+
+| Event | Rule | What it means |
+|---|---|---|
+| BufferManager `NoBuffsAvailable` | E001 | No free buffer for a request. The logged size tells whether the bin is too small or has too few buffers |
+| BufferManager `NullEmptyBuffer` | E002 | A client returned a null buffer: usually an unchecked failed allocation |
+| a pool client's `NoBufferAvailable`, `NoBuffers`, `BufferAllocationFailed` | E003 | The client got no buffer from its pool and dropped data |
+| ComQueue `QueueOverflow` | E004 | The entry for that queue type and index overflowed |
+| BufferAccumulator `BA_QueueFull` | E005 | The accumulator's buffer queue was full |
+| CmdDispatcher `TooManyCommands` | E006 | `CMD_DISPATCHER_SEQUENCER_TABLE_SIZE` was too small for the commands in flight |
+| TlmChan `TlmChanBucketPoolExhausted` / `TlmChanEpochProcessingCapReached` | E007 / E008 | `TLMCHAN_HASH_BUCKETS` / `TLMCHAN_MAX_ENTRIES_PER_RUN` reached |
+| PrmDb `PrmDbFull` | E009 | `PRMDB_NUM_DB_ENTRIES` reached |
+| ActiveRateGroup `RateGroupCycleSlip` | E010 | A rate group overran its period |
+| Health `HLTH_PING_WARN` / `HLTH_PING_LATE` | E011 | The named instance answered its ping late, or not at all (the entry name is matched to the instance) |
+| `AF_ASSERT_*` in a `*ComponentAc.cpp` with status 8 | E012 | An async queue was full on an `assert` port (`Os::Queue` `FULL`) |
+
+Other warning and fatal events are listed in the report's "Warning events in the run" card (and by `-v`) without a
+finding. Many F´ warning events are throttled, so counts undercount repeats.
 
 ### Hints file
 
@@ -196,6 +222,18 @@ Unknown values (unresolvable C++ expressions, allocators the tool doesn't know) 
 | K001 | warning | The build directory used a different configuration file than the source-tree resolution picks |
 | K002 | warning | A build-cache configuration copy matches none of its sources: the build is out of date |
 | R004 | warning / info | A thread that is not a rate group can preempt a rate group on its core (warning), or shares its priority (info); includes driver threads started from C++ |
+| E001 | error | BufferManager `NoBuffsAvailable` in the event log |
+| E002 | warning | BufferManager `NullEmptyBuffer` in the event log |
+| E003 | error | A pool client logged a failed allocation |
+| E004 | error | ComQueue `QueueOverflow` in the event log |
+| E005 | error | BufferAccumulator `BA_QueueFull` in the event log |
+| E006 | error | CmdDispatcher `TooManyCommands` in the event log |
+| E007 | error | TlmChan `TlmChanBucketPoolExhausted` in the event log |
+| E008 | warning | TlmChan `TlmChanEpochProcessingCapReached` in the event log |
+| E009 | error | PrmDb `PrmDbFull` in the event log |
+| E010 | error | ActiveRateGroup `RateGroupCycleSlip` in the event log |
+| E011 | warning / error | Health `HLTH_PING_WARN` (warning) or `HLTH_PING_LATE` (error) for an instance |
+| E012 | error | A queue-full assert in generated component code (`AF_ASSERT_*`) |
 
 ## Limitations
 

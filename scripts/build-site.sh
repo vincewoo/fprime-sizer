@@ -13,7 +13,7 @@ out="${SITE_DIR:-$repo/_site}"
 rm -rf "$out"
 mkdir -p "$out/examples"
 cp -R "$repo/docs/." "$out/"
-cp "$repo/examples/synthetic-channel.log" "$out/examples/"
+cp "$repo/examples/synthetic-channel.log" "$repo/examples/synthetic-event.log" "$out/examples/"
 
 if [ $# -ge 1 ]; then
   python "$repo/examples/make_examples.py" "$1" "$out/examples"

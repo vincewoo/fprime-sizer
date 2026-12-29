@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import asdict
-from typing import Any
+from typing import Any, Optional
 
 from .. import __version__, knowledge
 from ..analysis import Result, memory_summary
@@ -27,6 +27,17 @@ def build_info(dep) -> dict[str, Any]:
     top = repos[0] if repos else {}
     return {"commit": top.get("commit"), "tag": top.get("tag"), "describe": top.get("describe"), "branch": top.get("branch"),
             "modified_inputs": (dep.provenance or {}).get("modified_inputs", 0), "repos": repos}
+
+
+def events_summary(result: Result) -> Optional[dict[str, Any]]:
+    """The GDS event logs read: every warning or fatal event, and any other event a rule used, most severe first."""
+    ev = result.events
+    if not ev:
+        return None
+    rank = {"FATAL": 0, "WARNING_HI": 1, "WARNING_LO": 2}
+    rows = [{**st.summary(), "rules": st.rules} for st in ev.events.values() if st.severity in rank or st.rules]
+    rows.sort(key=lambda r: (rank.get(r["severity"], 3), -r["count"], r["name"]))
+    return {"sources": ev.sources, "lines": ev.lines, "distinct": len(ev.events), "warnings": rows}
 
 
 def to_dict(result: Result) -> dict[str, Any]:
@@ -74,6 +85,7 @@ def to_dict(result: Result) -> dict[str, Any]:
         "config": dep.config,
         "config_sources": dep.config_sources,
         "telemetry": None if not tel else {"sources": tel.sources, "lines": tel.lines, "channels": len(tel.channels)},
+        "events": events_summary(result),
         "comparison": result.comparison.to_dict(result.findings) if result.comparison else None,
         "build": build_info(dep),
     }

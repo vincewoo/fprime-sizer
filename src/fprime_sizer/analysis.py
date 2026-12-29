@@ -17,6 +17,7 @@ from typing import Any, Optional
 from . import knowledge, paths
 from .hints import Options
 from .model import Deployment, Finding, Instance, SizingItem
+from .events import Events
 from .telemetry import Telemetry
 
 _NAME_HZ = re.compile(r"(\d+(?:\.\d+)?)\s*hz", re.I)
@@ -87,6 +88,7 @@ class Result:
     memory: list[dict[str, Any]] = field(default_factory=list)
     queue_models: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     telemetry: Optional[Telemetry] = None
+    events: Optional[Events] = None  # GDS event logs, when given
     comparison: Optional[Any] = None  # baseline.Comparison when run with --baseline
     tasks: list[dict[str, Any]] = field(default_factory=list)  # every thread, highest priority first
     lower_priority_is_higher: bool = False
@@ -101,11 +103,12 @@ class Result:
 
 
 class _Analyzer:
-    def __init__(self, dep: Deployment, opts: Options, tel: Optional[Telemetry]):
+    def __init__(self, dep: Deployment, opts: Options, tel: Optional[Telemetry], events: Optional[Events] = None):
         self.dep = dep
         self.opts = opts
         self.tel = tel if tel else None
-        self.r = Result(dep, opts, telemetry=self.tel)
+        self.ev = events if events else None
+        self.r = Result(dep, opts, telemetry=self.tel, events=self.ev)
 
     # ------------------------------------------------------------------ helpers
     def find(self, rule: str, severity: str, category: str, target: str, title: str, message: str, **kw: Any) -> None:
@@ -207,10 +210,17 @@ class _Analyzer:
         self.component_memory()
         self.ram_budget()
         self.build_checks()
+        self.event_checks()  # last: attaches events to the findings above
         order = {"error": 0, "warning": 1, "info": 2}
         self.r.findings.sort(key=lambda f: (order.get(f.severity, 3), f.category, f.target, f.rule))
         self.r.paths = paths.build(self)  # after sorting: paths refer to findings by index
         return self.r
+
+    def event_checks(self) -> None:
+        """Warning events from GDS event logs (E001-E012), see event_checks.py."""
+        from . import event_checks
+
+        event_checks.check(self)
 
     # ------------------------------------------------------------------ build directory
     def build_checks(self) -> None:
@@ -1301,8 +1311,9 @@ def _hz(r: float) -> str:
     return f"{r:g} Hz"
 
 
-def analyze(dep: Deployment, opts: Optional[Options] = None, tel: Optional[Telemetry] = None) -> Result:
-    return _Analyzer(dep, opts or Options(), tel).run()
+def analyze(dep: Deployment, opts: Optional[Options] = None, tel: Optional[Telemetry] = None,
+            events: Optional[Events] = None) -> Result:
+    return _Analyzer(dep, opts or Options(), tel, events).run()
 
 
 def memory_summary(result: Result) -> dict[str, Any]:

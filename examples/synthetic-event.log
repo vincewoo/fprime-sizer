@@ -1,0 +1,18 @@
+# SYNTHETIC GDS events for the fprime-sizer example report; not from a real run.
+2026-12-01T10:00:00.000000+00:00: Ref.rateGroup1Comp.RateGroupStarted EventSeverity.ACTIVITY_HI : Rate group started.
+2026-12-01T10:00:00.000000+00:00: Ref.rateGroup2Comp.RateGroupStarted EventSeverity.ACTIVITY_HI : Rate group started.
+2026-12-01T10:00:00.000000+00:00: Ref.rateGroup3Comp.RateGroupStarted EventSeverity.ACTIVITY_HI : Rate group started.
+2026-12-01T10:00:01.000000+00:00: CdhCore.tlmSend.TlmChanBucketPoolExhausted EventSeverity.WARNING_HI : TlmChan bucket pool exhausted: dropping new telemetry ID 0x10a3
+2026-12-01T10:01:12.000000+00:00: CdhCore.cmdDisp.OpCodeDispatched EventSeverity.COMMAND : Opcode 0x1001 dispatched to port 4
+2026-12-01T10:01:12.000000+00:00: CdhCore.cmdDisp.OpCodeCompleted EventSeverity.COMMAND : Opcode 0x1001 completed
+2026-12-01T10:02:30.000000+00:00: FileHandling.fileDownlink.FileOpenError EventSeverity.WARNING_HI : Could not open file /seq/missing.bin
+2026-12-01T10:03:05.000000+00:00: ComCcsds.commsBufferManager.NoBuffsAvailable EventSeverity.WARNING_HI : No available buffers of size 1024
+2026-12-01T10:03:05.000000+00:00: ComCcsds.frameAccumulator.NoBufferAvailable EventSeverity.WARNING_HI : Could not allocate a valid buffer to fit the detected frame
+2026-12-01T10:03:05.100000+00:00: ComCcsds.commsBufferManager.NoBuffsAvailable EventSeverity.WARNING_HI : No available buffers of size 1024
+2026-12-01T10:03:05.100000+00:00: ComCcsds.frameAccumulator.NoBufferAvailable EventSeverity.WARNING_HI : Could not allocate a valid buffer to fit the detected frame
+2026-12-01T10:04:40.000000+00:00: ComCcsds.comQueue.QueueOverflow EventSeverity.WARNING_HI : The COM_QUEUE queue at index 1 overflowed
+2026-12-01T10:04:40.200000+00:00: ComCcsds.comQueue.QueueOverflow EventSeverity.WARNING_HI : The COM_QUEUE queue at index 1 overflowed
+2026-12-01T10:04:40.400000+00:00: ComCcsds.comQueue.QueueOverflow EventSeverity.WARNING_HI : The COM_QUEUE queue at index 1 overflowed
+2026-12-01T10:06:18.000000+00:00: CdhCore.health.HLTH_PING_WARN EventSeverity.WARNING_HI : Ping entry Ref_cmdSeq late warning
+2026-12-01T10:07:02.000000+00:00: ComCcsds.commsBufferManager.NoBuffsAvailable EventSeverity.WARNING_HI : No available buffers of size 1024
+2026-12-01T10:09:50.000000+00:00: Ref.rateGroup1Comp.RateGroupCycleSlip EventSeverity.WARNING_HI : Rate group cycle slipped on cycle 5899
