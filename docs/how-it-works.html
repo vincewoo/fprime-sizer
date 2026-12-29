@@ -121,6 +121,9 @@ and <code>RgCycleSlips</code> is checked for slips.</p>
 <code>ram_budget</code> in the hints file) the total is checked against the budget: over it is an error (M014), within 10 %
 a warning (M015). Both say what the total would be if every suggested size were applied.</p>
 
+<h2 id="stacks">Thread stacks</h2>
+<p>Static analysis can't see how deep a thread's calls go, so stack sizes are checked against what you measure. Without a measurement the sizer still flags threads that get the OS default stack (no size set), and on POSIX targets, sizes that <code>Os::Posix::Task</code> changes: it rounds a size down to a page multiple and raises one below <code>PTHREAD_STACK_MIN</code>. Driver read threads count too, with the stack size passed to their <code>start()</code> call. With <code>[stack_used]</code> in the hints file, each measured thread is checked (full, at 80 %, or at 25 % or less) and given a suggested size of peak × <code>stack_margin</code> rounded up to 4 KiB; the memory total at suggested sizes uses it.</p>
+
 <h2 id="limitations">Limitations</h2>
 <ul>
   <li>F´ v4.x only.</li>

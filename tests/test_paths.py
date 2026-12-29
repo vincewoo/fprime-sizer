@@ -19,7 +19,8 @@ def names(p):
 
 
 def finding_rules(result, p):
-    return {(result.findings[x["i"]].rule, tuple(x["stages"])) for x in p["findings"]}
+    """(rule, stages) of a path's findings, leaving out stack findings (the mini fixture's 8 KiB stacks raise S003)."""
+    return {(result.findings[x["i"]].rule, tuple(x["stages"])) for x in p["findings"] if result.findings[x["i"]].category != "stack"}
 
 
 def test_mini_paths(mini_deployment):

@@ -34,6 +34,12 @@ PACKETIZER_CHANNEL_ENTRY = 72  # TlmPacketizer per channel slot: TlmEntry, tree 
 DEFAULT_PACKETIZER_CHANNELS = 200  # MAX_PACKETIZER_CHANNELS in F´'s default TlmPacketizerCfg.hpp
 DEFAULT_PACKETIZER_PACKETS = 50  # MAX_PACKETIZER_PACKETS in F´'s default TlmPacketizerCfg.fpp
 RAM_BUDGET_WARN = 0.9  # warn when the estimate reaches this fraction of the RAM budget
+POSIX_PAGE_SIZE = 4096  # Os::Posix::Task rounds a stack size down to a multiple of the page size
+POSIX_STACK_MIN = 16384  # PTHREAD_STACK_MIN on glibc x86_64; Os::Posix::Task raises smaller stacks to it
+STACK_HIGH = 0.8  # measured stack use at or above this fraction of the stack is a warning
+STACK_LOW = 0.25  # measured stack use at or below this fraction may be oversized
+STACK_ROUND = 4096  # suggested stack sizes are rounded up to this
+STACKS_UNMEASURED_MIN = 256 * 1024  # S007: only when stacks add up to at least this much
 WASTE_THRESHOLD = 4096  # bytes: below this, oversizing is not worth reporting
 
 # Components whose input buffer is consumed (copied/stored) rather than passed on.
@@ -85,6 +91,7 @@ class Result:
     tasks: list[dict[str, Any]] = field(default_factory=list)  # every thread, highest priority first
     lower_priority_is_higher: bool = False
     paths: list[dict[str, Any]] = field(default_factory=list)  # routes shown in the report's Paths tab (see paths.py)
+    stacks: dict[str, dict[str, Any]] = field(default_factory=dict)  # per thread: used, suggested, status, default
 
     def counts(self) -> dict[str, int]:
         c = {"error": 0, "warning": 0, "info": 0}
@@ -122,7 +129,9 @@ class _Analyzer:
 
     # Which instance setting a finding is about, by rule (rules not listed only get constants their text names in full).
     _RULE_SETTING = {"Q001": "queue_size", "Q002": "queue_size", "Q003": "queue_size", "Q005": "queue_size",
-                     "Q006": "queue_size", "R001": "priority", "R004": "priority"}
+                     "Q006": "queue_size", "R001": "priority", "R004": "priority",
+                     "S001": "stack_size", "S002": "stack_size", "S003": "stack_size", "S004": "stack_size",
+                     "S005": "stack_size", "S006": "stack_size"}
     # Buffer-pool rules: which bin dimension they size.
     _RULE_BINS = {"B001": "size", "B002": "size", "B004": "size", "B003": "count", "B006": "count", "B007": "count",
                   "B008": "count"}
@@ -395,10 +404,107 @@ class _Analyzer:
                             rationale="Ingress drops mean the async queue was full; increase the instance queue size or the ComQueue priority.",
                         )
 
-    def stacks(self) -> None:
+    def stack_threads(self) -> list[dict[str, Any]]:
+        """Every thread whose stack the deployment sets: active components and driver read threads started from C++."""
+        out = []
         for inst in self.dep.instances.values():
-            if inst.kind == "active" and inst.stack_size:
-                self.mem(inst.group, "stacks", inst.name, inst.stack_size)
+            thread = inst.settings.get("thread")
+            if inst.kind == "active":
+                out.append({"inst": inst, "stack": inst.stack_size, "default": not inst.stack_size,
+                            "unresolved": None, "where": "its instance (FPP `stack`)"})
+            elif thread:
+                out.append({"inst": inst, "stack": thread.get("stack"), "default": bool(thread.get("stack_default")),
+                            "unresolved": thread.get("stack_expr"), "where": "its start() call"})
+        return out
+
+    def posix_page_size(self) -> int:
+        """Page size for the POSIX stack checks; 0 when the target is not POSIX (VxWorks) or the hints turn them off."""
+        if self.opts.stack_page_size is not None:
+            return self.opts.stack_page_size
+        return 0 if "vxworks" in (self.dep.toolchain or "").lower() else POSIX_PAGE_SIZE
+
+    def stacks(self) -> None:
+        """Stack sizes: OS defaults, POSIX rounding and clamping, and measured use (``[stack_used]`` hints)."""
+        page = self.posix_page_size()
+        self.r.stacks = {}
+        threads = self.stack_threads()
+        for t in threads:
+            inst, stack = t["inst"], t["stack"]
+            name = inst.name
+            used = self.opts.stack_used.get(name)
+            info: dict[str, Any] = {"used": used, "suggested": None, "status": None, "default": t["default"],
+                                    "unresolved": t["unresolved"], "stack": stack}
+            self.r.stacks[name] = info
+            if t["default"]:
+                self.find("S001", "warning", "stack", name, "Thread uses the OS default stack",
+                          f"{name} sets no stack size in {t['where']}, so it gets the operating system's default: 8 MiB on "
+                          f"Linux (ulimit -s), and whatever the RTOS port picks elsewhere. It is not in the memory estimate.",
+                          rationale="Give every thread an explicit stack size so its RAM is known and the same on every "
+                                    "platform; measure the peak and size from that.")
+                continue
+            if stack is None:
+                continue  # an expression the sizer could not evaluate
+            effective = stack
+            if page and stack % page:
+                effective = stack // page * page
+                self.find("S002", "warning", "stack", name, "Stack size not a multiple of the page size",
+                          f"{name}'s stack is {stack} B; Os::Posix::Task rounds it down to {effective} B "
+                          f"(multiple of the {page} B page), so the thread gets less than configured.",
+                          current=stack, suggested=-(-stack // page) * page, unit="B")
+            if page and effective <= POSIX_STACK_MIN:
+                self.find("S003", "warning", "stack", name, "Stack below the POSIX minimum",
+                          f"{name}'s stack is {stack} B, at or below PTHREAD_STACK_MIN ({POSIX_STACK_MIN} B on glibc "
+                          f"x86_64). Os::Posix::Task raises it to the minimum, so the configured size is not what runs.",
+                          current=stack, suggested=max(POSIX_STACK_MIN * 2, STACK_ROUND), unit="B",
+                          rationale="PTHREAD_STACK_MIN differs between C libraries and CPUs (it is 128 KiB on glibc "
+                                    "aarch64); check the target's value.")
+            suggested = None
+            if used is not None:
+                suggested = max(round_bytes(used * self.opts.stack_margin, STACK_ROUND), STACK_ROUND)
+                pct = 100 * used / stack
+                basis = (f"measured peak {used} B of {stack} B ({pct:.0f}%); suggested = peak × "
+                         f"{self.opts.stack_margin:g}, rounded up to {STACK_ROUND // 1024} KiB")
+                if used >= stack:
+                    info["status"] = "low"
+                    self.find("S004", "error", "stack", name, "Measured stack use reaches the stack size",
+                              f"{name} used {used} B of its {stack} B stack: it has overflowed or is about to. "
+                              f"Stack overflows corrupt memory silently.", current=stack, suggested=suggested, unit="B",
+                              evidence="measured", rationale=basis)
+                elif used >= STACK_HIGH * stack:
+                    info["status"] = "risk"
+                    self.find("S005", "warning", "stack", name, "Stack nearly full",
+                              f"{name} used {used} B of its {stack} B stack ({pct:.0f}%). A deeper call path than the "
+                              f"measured run (fault handling, a long command) can overflow it.",
+                              current=stack, suggested=max(suggested, stack), unit="B", evidence="measured",
+                              rationale=basis)
+                elif used <= STACK_LOW * stack and stack - suggested >= WASTE_THRESHOLD * 4:
+                    info["status"] = "high"
+                    self.find("S006", "info", "stack", name, "Stack much larger than measured use",
+                              f"{name} used {used} B of its {stack} B stack ({pct:.0f}%). {suggested} B would save "
+                              f"~{_kb(stack - suggested)}.", current=stack, suggested=suggested, unit="B",
+                              evidence="measured", rationale=basis)
+                else:
+                    info["status"] = "ok"
+                info["suggested"] = suggested
+            self.mem(inst.group, "stacks", name, stack,
+                     suggested if info["status"] in ("high", "low", "risk") else (stack if used is not None else None))
+        for name in sorted(set(self.opts.stack_used) - set(self.r.stacks)):
+            note = f"[stack_used] names {name}, which is not a thread of this topology"
+            if note not in self.dep.notes:
+                self.dep.notes.append(note)
+        sized = [t for t in threads if t["stack"]]
+        total = sum(t["stack"] for t in sized)
+        unmeasured = [t["inst"].name for t in sized if t["inst"].name not in self.opts.stack_used]
+        if total >= STACKS_UNMEASURED_MIN and len(unmeasured) == len(sized):
+            sizes = sorted({t["stack"] for t in sized})
+            same = f"all {_kb(sizes[0])}" if len(sizes) == 1 else f"{_kb(sizes[0])} to {_kb(sizes[-1])}"
+            self.find("S007", "info", "stack", "stacks", "Stack sizes are not measured",
+                      f"{len(sized)} thread stacks ({same}) add up to {_kb(total)}, sized without a measurement. "
+                      f"Measure each thread's peak and add it under [stack_used] to check and right-size them.",
+                      rationale="Measure on the target under load: FreeRTOS uxTaskGetStackHighWaterMark, VxWorks checkStack, "
+                                "or on Linux fill the stack with a pattern at start-up and look for the deepest overwrite.",
+                      hint="[stack_used]   # measured peak stack use, bytes (replace the placeholders)\n"
+                           + "\n".join(f"{_toml_str(n)} = 0" for n in unmeasured))
 
     # ------------------------------------------------------------------ buffers
     def allocation_request(self, client: str) -> tuple[Optional[int], str]:
@@ -1100,7 +1206,8 @@ class _Analyzer:
             tasks.append({
                 "name": inst.name, "component": inst.component, "kind": kind,
                 "priority": prio, "cpu": cpu,
-                "stack_size": inst.stack_size if inst.kind == "active" else None,
+                "stack_size": inst.stack_size if inst.kind == "active" else (thread or {}).get("stack"),
+                **{f"stack_{k}": v for k, v in self.r.stacks.get(inst.name, {}).items() if k in ("used", "suggested", "status", "default")},
                 "queue_size": inst.queue_size if inst.kind == "active" else None,
                 "rate_hz": rg.rate_hz if rg else None, "is_rate_group": rg is not None,
                 "driven_by": driven_by.get(inst.name, []),

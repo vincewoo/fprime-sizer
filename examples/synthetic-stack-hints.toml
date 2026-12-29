@@ -1,0 +1,8 @@
+# SYNTHETIC stack measurements for the ref-undersized demo report (made up to show the stack checks).
+# Real values come from measuring the target under load; see the Hints file page of the user guide.
+[stack_used]
+"Ref.rateGroup1Comp" = "9K"
+"Ref.cmdSeq" = "58K"
+"CdhCore.cmdDisp" = "21K"
+"ComCcsds.comQueue" = "14K"
+"FileHandling.fileDownlink" = "31K"

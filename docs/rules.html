@@ -119,6 +119,19 @@ can be silenced in the <a href="hints.html">hints file</a>.</p>
 <tr><td><code>R004</code></td><td>warning / info</td><td>A thread that is not a rate group can preempt a rate group on its core (warning), or shares its priority (info); includes driver threads started from C++</td></tr>
 </table></div>
 
+<h2 id="stacks">Thread stacks</h2>
+<p>Every active component and every driver read thread started from C++. Measured use comes from the hints file's <code>[stack_used]</code> table. The suggested size is the measured peak × <code>stack_margin</code> (default 2), rounded up to 4 KiB. S002 and S003 apply to POSIX targets: they are off for VxWorks toolchains and with <code>stack_page_size = 0</code>.</p>
+<div class="table-wrap"><table>
+<tr><th>ID</th><th>Severity</th><th>Check</th></tr>
+<tr><td><code>S001</code></td><td>warning</td><td>A thread with no stack size (active component, or a driver thread started without one): it gets the OS default stack, which is not in the memory estimate</td></tr>
+<tr><td><code>S002</code></td><td>warning</td><td>A stack size that is not a multiple of the page size: <code>Os::Posix::Task</code> rounds it down (POSIX only)</td></tr>
+<tr><td><code>S003</code></td><td>warning</td><td>A stack at or below <code>PTHREAD_STACK_MIN</code> (16 KiB on glibc x86_64): it is raised to the minimum (POSIX only)</td></tr>
+<tr><td><code>S004</code></td><td>error</td><td>Measured stack use (<code>[stack_used]</code>) reaches the stack size</td></tr>
+<tr><td><code>S005</code></td><td>warning</td><td>Measured stack use at or above 80 % of the stack</td></tr>
+<tr><td><code>S006</code></td><td>info</td><td>Measured stack use at or below 25 % of the stack, and resizing saves at least 16 KiB</td></tr>
+<tr><td><code>S007</code></td><td>info</td><td>No stack is measured although stacks add up to 256 KiB or more; the hint lists every thread for <code>[stack_used]</code></td></tr>
+</table></div>
+
 <h2 id="build">Build directory</h2>
 <p>Only with a build directory (<code>--build-dir</code>, or an auto-detected <code>build-fprime-automatic-*</code>).</p>
 <div class="table-wrap"><table>

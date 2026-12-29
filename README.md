@@ -8,6 +8,7 @@ config headers, and checks the size settings that are easy to get wrong:
 - ComQueue entry depths
 - framework tables (command dispatch, sequencer, TlmChan hash buckets, PrmDb, `FW_*_BUFFER_MAX_SIZE`)
 - rate group priorities and timing
+- thread stack sizes: OS defaults, POSIX rounding, and measured use when you supply it
 
 It suggests a size for each setting and estimates the deployment's RAM, optionally against a RAM budget. It can also take **runtime telemetry** from a
 GDS log (high-water marks, drops, cycle slips) to confirm or tighten those suggestions.
@@ -95,12 +96,16 @@ base_rate_hz = 10
 event_burst = 20        # events emitted back-to-back
 burst_cycles = 2        # downlink cycles a ComQueue entry should absorb
 ram_budget = "512 KiB"  # RAM for the sized resources (same as --ram-budget)
+stack_margin = 2.0      # suggested stack = measured peak × this, rounded up to 4 KiB
 
 [burst]                 # messages arriving at once on an async input port
 "CdhCore.cmdDisp.seqCmdBuff" = 2
 
 [alloc]                 # largest buffer (bytes) an allocator requests
 "DataProducts.dpMgr" = 8192
+
+[stack_used]            # measured peak stack use per thread (bytes, or K/M)
+"Ref.cmdSeq" = "12K"
 
 [ignore]
 rules = ["Q002"]
@@ -181,6 +186,13 @@ Unknown values (unresolvable C++ expressions, allocators the tool doesn't know) 
 | M013 | info | Another `StaticPrmDb` record value size stores the parameters in less space |
 | M014 | error | Estimated RAM above the budget (`--ram-budget` or `ram_budget`) |
 | M015 | warning | Estimated RAM at or above 90 % of the budget |
+| S001 | warning | A thread with no stack size (active component, or a driver thread started without one): it gets the OS default stack, which is not in the memory estimate |
+| S002 | warning | A stack size that is not a multiple of the page size: `Os::Posix::Task` rounds it down (POSIX only) |
+| S003 | warning | A stack at or below `PTHREAD_STACK_MIN` (16 KiB on glibc x86_64): it is raised to the minimum (POSIX only) |
+| S004 | error | Measured stack use (`[stack_used]`) reaches the stack size |
+| S005 | warning | Measured stack use at or above 80 % of the stack |
+| S006 | info | Measured stack use at or below 25 % of the stack, and resizing saves at least 16 KiB |
+| S007 | info | No stack is measured although stacks add up to 256 KiB or more; the hint lists every thread for `[stack_used]` |
 | K001 | warning | The build directory used a different configuration file than the source-tree resolution picks |
 | K002 | warning | A build-cache configuration copy matches none of its sources: the build is out of date |
 | R004 | warning / info | A thread that is not a rate group can preempt a rate group on its core (warning), or shares its priority (info); includes driver threads started from C++ |

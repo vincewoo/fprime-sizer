@@ -8,7 +8,8 @@ OUTPUT_DIR defaults to this examples/ directory.
 * ref-report.html: F´'s TestDeploymentsProject/Ref as-is (static analysis).
 * ref-undersized-report.html: a copy of Ref with deliberate sizing mistakes, analyzed
   together with SYNTHETIC telemetry (examples/synthetic-channel.log) to show the
-  telemetry-driven checks and a RAM budget check (1920 KiB). It does not describe a real run.
+  telemetry-driven checks, a RAM budget check (1920 KiB) and SYNTHETIC stack measurements
+  (examples/synthetic-stack-hints.toml). It does not describe a real run.
 """
 
 import re
@@ -51,7 +52,7 @@ def run(fprime: Path, out: Path) -> None:
         shutil.copytree(fprime, copy, ignore=shutil.ignore_patterns(".git", "build-*", "docs"))
         patch(copy)
         main(["analyze", str(copy / "TestDeploymentsProject" / "Ref"), "--telemetry", str(HERE / "synthetic-channel.log"),
-              "--base-rate-hz", "10", "--ram-budget", "1920K", "--html", str(out / "ref-undersized-report.html"), "--fail-on", "never", "-q", "--no-build-dir"])
+              "--base-rate-hz", "10", "--ram-budget", "1920K", "--hints", str(HERE / "synthetic-stack-hints.toml"), "--html", str(out / "ref-undersized-report.html"), "--fail-on", "never", "-q", "--no-build-dir"])
 
 
 if __name__ == "__main__":
