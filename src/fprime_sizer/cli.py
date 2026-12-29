@@ -12,7 +12,7 @@ from rich.markup import escape
 from . import __version__, baseline, provenance, telemetry
 from .analysis import analyze
 from .fpp_loader import FppError, load
-from .hints import Options, load_hints
+from .hints import Options, load_hints, parse_size
 from .project import discover
 from .report import html, json_out, text
 
@@ -37,6 +37,8 @@ def build_parser() -> argparse.ArgumentParser:
     a.add_argument("--telemetry", "-t", action="append", default=[], help="GDS log dir or channel.log/CSV file (repeatable)")
     a.add_argument("--hints", help="TOML hints file refining the sizing model")
     a.add_argument("--margin", type=float, help="safety factor applied to estimates (default 1.25)")
+    a.add_argument("--ram-budget", metavar="SIZE", help="RAM the target has for the sized resources, e.g. 512K or 2MiB: "
+                   "an estimate above it is an error (M014), within 10%% of it a warning (M015)")
     a.add_argument("--base-rate-hz", type=float, help="rate of the rate group driver tick (default: assume 1 Hz)")
     a.add_argument("--html", metavar="FILE", help="write an interactive HTML report")
     a.add_argument("--json", metavar="FILE", help="write the full analysis as JSON")
@@ -60,6 +62,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             opts.margin = args.margin
         if args.base_rate_hz is not None:
             opts.base_rate_hz = args.base_rate_hz
+        if args.ram_budget is not None:
+            opts.ram_budget = parse_size(args.ram_budget)
         if args.build_dir and args.no_build_dir:
             raise ValueError("--build-dir and --no-build-dir exclude each other")
         layout = discover(args.deployment, args.fprime_root, args.project_root, args.config_dir, args.lib,

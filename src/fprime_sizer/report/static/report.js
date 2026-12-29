@@ -22,7 +22,7 @@
     ok: { label: "OK", icon: "✓", color: "--status-good" },
     unknown: { label: "Unknown", icon: "?", color: "--text-secondary" },
   };
-  const MEM_CATS = ["queues", "stacks", "buffer pools", "com queues", "telemetry store", "frame buffers", "static memory"];
+  const MEM_CATS = ["queues", "stacks", "buffer pools", "com queues", "framework tables", "component buffers", "static memory"];
   const MEM_COLOR = (c) => `var(--series-${MEM_CATS.indexOf(c) + 1})`;
   const sevBadge = (s) => `<span class="status"><span class="sev-dot" style="background:var(${SEV[s].color})"></span>${SEV[s].icon} ${SEV[s].label}</span>`;
   const statusBadge = (s) => { const x = STATUS[s] || STATUS.unknown; return `<span class="status"><span class="sev-dot" style="background:var(${x.color})"></span>${x.icon} ${x.label}</span>`; };
@@ -125,7 +125,9 @@
     const queues = D.items.filter((i) => i.category === "queue").length;
     const pools = D.pools.length;
     const t = [
-      ["Sized resources RAM", fmtB(mem.total), "queues, stacks, pools, ComQueue, TlmChan"],
+      mem.budget
+        ? ["RAM vs budget", `${(100 * mem.budget_used).toFixed(0)}%`, `${fmtB(mem.total)} of ${fmtB(mem.budget)}` + (mem.at_suggested !== mem.total ? ` · ${fmtB(mem.at_suggested)} at suggested sizes` : "")]
+        : ["Sized resources RAM", fmtB(mem.total), "queues, stacks, pools, ComQueue, framework tables"],
       ["Possible savings", fmtB(saving), "from items flagged oversized"],
       ["Undersized items", String(low), "estimated need above current size" + (risk ? ` · ${risk} more at risk` : "")],
       baremetal
@@ -138,6 +140,25 @@
   })();
 
   // ---------------------------------------------------------------- memory chart
+  // The whole estimate by category against the RAM budget (--ram-budget), with a marker at the budget.
+  function budgetMeter() {
+    const mem = D.memory;
+    if (!mem.budget) return "";
+    const scale = Math.max(mem.total, mem.at_suggested || 0, mem.budget);
+    const pct = (v) => (100 * v / scale).toFixed(2);
+    const used = mem.budget_used;
+    const sev = used > 1 ? "error" : used >= 0.9 ? "warning" : null;
+    let segs = "";
+    for (const c of MEM_CATS) {
+      const v = mem.by_category[c];
+      if (v) segs += `<div class="seg" style="width:${pct(v)}%;background:${MEM_COLOR(c)}" data-tip="${esc(`<b>${c}</b><br>${fmtB(v)} (${(100 * v / mem.budget).toFixed(0)}% of budget)`)}"></div>`;
+    }
+    const sugg = mem.at_suggested != null && mem.at_suggested !== mem.total
+      ? `<div class="budget-sugg" style="left:${pct(mem.at_suggested)}%" title="At suggested sizes: ${esc(fmtB(mem.at_suggested))}"></div>` : "";
+    return `<div class="budget" data-inst="RAM"><div class="budget-head"><b>${fmtB(mem.total)}</b> of the ${fmtB(mem.budget)} RAM budget
+        (${(100 * used).toFixed(0)}%)${sev ? " " + sevBadge(sev) : ""}${sugg ? ` <span class="small">· ${fmtB(mem.at_suggested)} at suggested sizes (dashed line)</span>` : ""}</div>
+      <div class="budget-bar">${segs}<div class="budget-line" style="left:${pct(mem.budget)}%" title="Budget ${esc(fmtB(mem.budget))}"></div>${sugg}</div></div>`;
+  }
   (function memChart() {
     const groups = Object.entries(D.memory.by_group).map(([g, cats]) => ({ g, cats, total: Object.values(cats).reduce((a, b) => a + b, 0) }))
       .sort((a, b) => b.total - a.total);
@@ -153,7 +174,7 @@
       }
       h += `</div><div class="val">${fmtB(g.total)}</div></div>`;
     }
-    $("#mem-chart").innerHTML = h;
+    $("#mem-chart").innerHTML = budgetMeter() + h;
     $$("#mem-chart .seg").forEach((s) => { s.addEventListener("mouseenter", (e) => showTip(s.dataset.tip, e)); s.addEventListener("mouseleave", hideTip); });
     const rows = D.memory.entries.slice().sort((a, b) => b.bytes - a.bytes);
     $("#mem-table").innerHTML = `<table class="t"><thead><tr><th>Group</th><th>Category</th><th>Resource</th><th class="num">Bytes</th><th class="num">Suggested</th></tr></thead><tbody>` +
@@ -168,6 +189,7 @@
   const CATEGORY_TAB = { queue: "queues", buffer: "buffers", comqueue: "comqueue", rategroup: "rategroups", table: "tables", config: "tables", memory: "static" };
   // The tab that shows a finding's target: rate groups by name, then the target's sizing item, then the category.
   function findingTab(f) {
+    if (f.rule === "M014" || f.rule === "M015") return "overview";
     if (D.rate_groups.some((r) => r.instance === f.target)) return "rategroups";
     if (D.pools.some((p) => p.instance === f.target)) return "buffers";
     const items = itemByTarget[f.target] || [];

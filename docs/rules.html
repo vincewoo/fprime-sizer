@@ -89,6 +89,27 @@ can be silenced in the <a href="hints.html">hints file</a>.</p>
 <tr><td><code>T005</code></td><td>error</td><td><code>FW_*_BUFFER_MAX_SIZE</code> smaller than the largest command, event, channel or parameter payload</td></tr>
 </table></div>
 
+<h2 id="memory">Memory and static resources</h2>
+<p>M014 and M015 run only with a RAM budget. The budget is compared with the whole memory estimate: queues, stacks, buffer pools, ComQueue, framework tables (TlmChan, PrmDb, CmdDispatcher, TlmPacketizer) and component buffers. Code, other globals and heap the OS and libraries use are not in the estimate, so leave headroom for them.</p>
+<div class="table-wrap"><table>
+<tr><th>ID</th><th>Severity</th><th>Check</th></tr>
+<tr><td><code>M001</code></td><td>error</td><td>A client allocates from a <code>StaticMemory</code> port index beyond <code>StaticMemoryAllocations</code></td></tr>
+<tr><td><code>M002</code></td><td>error</td><td>Several clients share one <code>StaticMemory</code> block</td></tr>
+<tr><td><code>M003</code></td><td>error</td><td>A request larger than <code>STATIC_MEMORY_ALLOCATION_SIZE</code></td></tr>
+<tr><td><code>M004</code></td><td>info</td><td>A <code>StaticMemory</code> client's request size is unknown</td></tr>
+<tr><td><code>M005</code></td><td>info</td><td><code>StaticMemory</code> blocks much larger than any request</td></tr>
+<tr><td><code>M006</code></td><td>info</td><td>Unused <code>StaticMemory</code> blocks</td></tr>
+<tr><td><code>M007</code></td><td>error</td><td>A telemetry packet larger than <code>FW_COM_BUFFER_MAX_SIZE</code></td></tr>
+<tr><td><code>M008</code></td><td>warning</td><td>A telemetry packet above 90 % of <code>FW_COM_BUFFER_MAX_SIZE</code></td></tr>
+<tr><td><code>M009</code></td><td>error</td><td>More telemetry packets than the static packetizer's send ports</td></tr>
+<tr><td><code>M010</code></td><td>error</td><td>Parameters do not fit the <code>StaticPrmDb</code> store</td></tr>
+<tr><td><code>M011</code></td><td>warning</td><td><code>StaticPrmDb</code> store above 90 % full</td></tr>
+<tr><td><code>M012</code></td><td>error</td><td>A parameter too large for <code>StaticPrmDb</code> records</td></tr>
+<tr><td><code>M013</code></td><td>info</td><td>Another <code>StaticPrmDb</code> record value size stores the parameters in less space</td></tr>
+<tr><td><code>M014</code></td><td>error</td><td>Estimated RAM above the budget (<code>--ram-budget</code> or <code>ram_budget</code>)</td></tr>
+<tr><td><code>M015</code></td><td>warning</td><td>Estimated RAM at or above 90 % of the budget</td></tr>
+</table></div>
+
 <h2 id="rate-groups">Rate groups</h2>
 <div class="table-wrap"><table>
 <tr><th>ID</th><th>Severity</th><th>Check</th></tr>

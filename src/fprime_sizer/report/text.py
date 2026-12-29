@@ -138,6 +138,11 @@ def render(result: Result, console: Optional[Console] = None, verbose: bool = Fa
     con.print()
     con.print(f"Estimated static RAM for sized resources: [bold]{_bytes(mem['total'])}[/bold] ("
               + ", ".join(f"{k} {_bytes(v)}" for k, v in sorted(mem["by_category"].items(), key=lambda kv: -kv[1])) + ")")
+    if mem["budget"]:
+        used = mem["budget_used"]
+        style = "bold red" if used > 1 else ("yellow" if used >= 0.9 else "green")
+        con.print(f"RAM budget {_bytes(mem['budget'])}: [{style}]{100 * used:.0f}% used[/]"
+                  + (f", {_bytes(mem['at_suggested'])} at suggested sizes" if mem["at_suggested"] != mem["total"] else ""))
     con.print(f"[bold red]{c['error']} error(s)[/], [yellow]{c['warning']} warning(s)[/], [cyan]{c['info']} info[/]")
     if cmp:
         _comparison(con, cmp)

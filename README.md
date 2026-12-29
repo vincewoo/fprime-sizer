@@ -9,7 +9,7 @@ config headers, and checks the size settings that are easy to get wrong:
 - framework tables (command dispatch, sequencer, TlmChan hash buckets, PrmDb, `FW_*_BUFFER_MAX_SIZE`)
 - rate group priorities and timing
 
-It suggests a size for each setting and estimates the deployment's RAM. It can also take **runtime telemetry** from a
+It suggests a size for each setting and estimates the deployment's RAM, optionally against a RAM budget. It can also take **runtime telemetry** from a
 GDS log (high-water marks, drops, cycle slips) to confirm or tighten those suggestions.
 
 Output formats: a terminal summary, JSON (for CI), and a self-contained, offline **interactive HTML report**. The report has a
@@ -60,6 +60,7 @@ analysis reports it and uses what was built.
 | `-t, --telemetry PATH` | GDS `channel.log`, a CSV export, or a log directory (repeatable) |
 | `--hints FILE` | TOML hints file (see below) |
 | `--margin X` | Safety factor applied to estimates (default 1.25) |
+| `--ram-budget SIZE` | RAM the target has for the sized resources (`512K`, `2MiB`, bytes): over it is an error (M014), within 10 % a warning (M015) |
 | `--base-rate-hz HZ` | Rate of the rate-group driver's input tick (enables timing checks) |
 | `--html FILE` / `--json FILE` | Write the HTML report / JSON results |
 | `--build-dir DIR` | Configured F´ build directory: read configuration and FPP inputs as built (default: the project's `build-fprime-automatic-<toolchain>`, if present) |
@@ -93,6 +94,7 @@ margin = 1.25
 base_rate_hz = 10
 event_burst = 20        # events emitted back-to-back
 burst_cycles = 2        # downlink cycles a ComQueue entry should absorb
+ram_budget = "512 KiB"  # RAM for the sized resources (same as --ram-budget)
 
 [burst]                 # messages arriving at once on an async input port
 "CdhCore.cmdDisp.seqCmdBuff" = 2
@@ -164,6 +166,21 @@ Unknown values (unresolvable C++ expressions, allocators the tool doesn't know) 
 | R001 | warning | Rate-monotonic violation (a faster rate group has lower priority, or the same priority as a slower one on its core) |
 | R002 | error | `RgCycleSlips` > 0 |
 | R003 | warning/error | `RgMaxTime` ≥ 80 % of the period, error when it exceeds the period (needs `--base-rate-hz`) |
+| M001 | error | A client allocates from a `StaticMemory` port index beyond `StaticMemoryAllocations` |
+| M002 | error | Several clients share one `StaticMemory` block |
+| M003 | error | A request larger than `STATIC_MEMORY_ALLOCATION_SIZE` |
+| M004 | info | A `StaticMemory` client's request size is unknown |
+| M005 | info | `StaticMemory` blocks much larger than any request |
+| M006 | info | Unused `StaticMemory` blocks |
+| M007 | error | A telemetry packet larger than `FW_COM_BUFFER_MAX_SIZE` |
+| M008 | warning | A telemetry packet above 90 % of `FW_COM_BUFFER_MAX_SIZE` |
+| M009 | error | More telemetry packets than the static packetizer's send ports |
+| M010 | error | Parameters do not fit the `StaticPrmDb` store |
+| M011 | warning | `StaticPrmDb` store above 90 % full |
+| M012 | error | A parameter too large for `StaticPrmDb` records |
+| M013 | info | Another `StaticPrmDb` record value size stores the parameters in less space |
+| M014 | error | Estimated RAM above the budget (`--ram-budget` or `ram_budget`) |
+| M015 | warning | Estimated RAM at or above 90 % of the budget |
 | K001 | warning | The build directory used a different configuration file than the source-tree resolution picks |
 | K002 | warning | A build-cache configuration copy matches none of its sources: the build is out of date |
 | R004 | warning / info | A thread that is not a rate group can preempt a rate group on its core (warning), or shares its priority (info); includes driver threads started from C++ |

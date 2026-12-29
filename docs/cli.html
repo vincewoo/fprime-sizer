@@ -64,6 +64,7 @@ that contains exactly one deployment, that one is used.</p>
 <tr><td><code>-t</code>, <code>--telemetry PATH</code></td><td>GDS log directory, <code>channel.log</code> or CSV export (repeatable). See <a href="telemetry.html">Runtime telemetry</a>.</td></tr>
 <tr><td><code>--hints FILE</code></td><td>TOML hints file. See <a href="hints.html">Hints file</a>.</td></tr>
 <tr><td><code>--margin X</code></td><td>Safety factor applied to estimates (default 1.25)</td></tr>
+<tr><td><code>--ram-budget SIZE</code></td><td>RAM the target has for the sized resources, in bytes or with a K, M or G suffix (<code>512K</code>, <code>2MiB</code>). An estimate over it is an error (M014), within 10 % of it a warning (M015). The report shows the estimate against it. The hints file's <code>ram_budget</code> sets the same</td></tr>
 <tr><td><code>--base-rate-hz HZ</code></td><td>Rate of the rate group driver's input tick; enables timing checks (default: 1 Hz assumed)</td></tr>
 </table></div>
 

@@ -48,6 +48,7 @@ base_rate_hz = 10                # rate of the rate group driver's input tick
 lower_priority_is_higher = true  # VxWorks-style priorities (auto-detected from the settings.ini toolchain)
 event_burst = 20                 # events emitted back-to-back
 burst_cycles = 2                 # downlink cycles a ComQueue entry should absorb
+ram_budget = "512 KiB"           # RAM the target has for the sized resources
 
 [burst]                          # messages arriving at once on an async input port
 "CdhCore.cmdDisp.seqCmdBuff" = 2
@@ -68,6 +69,7 @@ findings = ["Q005 Ref.comQueue"]</code></pre>
 <tr><td><code>lower_priority_is_higher</code></td><td>from toolchain</td><td>Set for operating systems where a lower number means a higher priority, such as VxWorks. Used by the rate-monotonic check.</td></tr>
 <tr><td><code>event_burst</code></td><td>10</td><td>Events emitted back-to-back in a burst. Sizes the ComQueue events entry.</td></tr>
 <tr><td><code>burst_cycles</code></td><td>2</td><td>Downlink cycles of backlog a ComQueue entry should absorb.</td></tr>
+<tr><td><code>ram_budget</code></td><td>none</td><td>RAM the target has for the sized resources: bytes, or a string with a K, M or G suffix such as <code>"512 KiB"</code>. Enables the M014 and M015 checks. <code>--ram-budget</code> overrides it.</td></tr>
 </table></div>
 
 <h2 id="burst-async-input-bursts"><code>[burst]</code>: async input bursts</h2>
