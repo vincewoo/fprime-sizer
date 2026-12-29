@@ -33,7 +33,8 @@ def test_model(mini_deployment):
     # buffer handlers are read from the C++ next to the component's .fpp
     assert d.instances["Deploy.consumer"].settings["buffer_forwards"] == {"dataIn": ["dataReturnOut"]}
     # a driver's read thread comes from its start() call
-    assert d.instances["Deploy.driver"].settings["thread"] == {"priority": 12, "cpu": 1}
+    assert d.instances["Deploy.driver"].settings["thread"] == {"priority": 12, "cpu": 1, "stack": 8192, "stack_default": False,
+                                                              "stack_expr": None}
 
 
 def test_static_findings(mini_deployment):

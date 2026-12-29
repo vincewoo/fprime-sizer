@@ -186,7 +186,7 @@
   const itemByTarget = {};
   for (const i of D.items) (itemByTarget[i.target] = itemByTarget[i.target] || []).push(i);
   const ITEM_TAB = { queue: "queues", "buffer-pool": "buffers", "buffer-bin": "buffers", comqueue: "comqueue", table: "tables", "static-memory": "static", "tlm-packet": "static" };
-  const CATEGORY_TAB = { queue: "queues", buffer: "buffers", comqueue: "comqueue", rategroup: "rategroups", table: "tables", config: "tables", memory: "static" };
+  const CATEGORY_TAB = { queue: "queues", buffer: "buffers", comqueue: "comqueue", rategroup: "rategroups", table: "tables", config: "tables", memory: "static", stack: "rategroups" };
   // The tab that shows a finding's target: rate groups by name, then the target's sizing item, then the category.
   function findingTab(f) {
     if (f.rule === "M014" || f.rule === "M015") return "overview";
@@ -427,6 +427,19 @@
     wireClicks($("#rategroups-body"));
   })();
 
+  // Stack column of the task table: configured size, and measured use from the [stack_used] hints.
+  function stackCell(t) {
+    if (t.stack_default) return `<span title="No stack size set: the thread gets the OS default (S001)">OS default</span> ${statusBadge("risk")}`;
+    if (t.stack_size == null) return "–";
+    let h = fmtB(t.stack_size);
+    if (t.stack_used != null) {
+      const pct = (100 * t.stack_used / t.stack_size).toFixed(0);
+      const sugg = t.stack_suggested != null && ["high", "low", "risk"].includes(t.stack_status) ? ` · suggested <b>${fmtB(t.stack_suggested)}</b>` : "";
+      h += `<div class="small">${fmtB(t.stack_used)} used (${pct}%)${sugg} ${statusBadge(t.stack_status)}</div>`;
+    }
+    return h;
+  }
+
   // Task priorities: every thread (active components and driver read threads), highest priority first.
   (function tasks() {
     const T = D.tasks || [];
@@ -448,12 +461,14 @@
         if (t.priority != null && t.priority !== prev) { rank = k + 1; prev = t.priority; }
         return `<tr class="clickable" data-inst="${esc(t.name)}"><td class="num">${t.priority == null ? "–" : rank}</td><td class="mono">${esc(t.name)}</td><td class="mono small">${esc(t.component)}</td>
         <td class="small">${esc(t.kind)}</td><td class="num">${t.priority == null ? "unknown" : fmt(t.priority)}${t.priority != null && counts[t.priority] > 1 ? ' <span class="small">(shared)</span>' : ""}</td>
-        <td class="num">${t.stack_size != null ? fmtB(t.stack_size) : "–"}</td><td class="num">${t.queue_size != null ? fmt(t.queue_size) : "–"}</td>
+        <td class="num">${stackCell(t)}</td><td class="num">${t.queue_size != null ? fmt(t.queue_size) : "–"}</td>
         <td class="small">${t.is_rate_group ? "<b>" + role(t) + "</b>" : role(t)}</td></tr>`;
       }).join("");
     }).join("");
     const unknown = T.filter((t) => t.priority == null).length;
-    $("#tasks-body").innerHTML = `<p class="hint">${fmt(T.length)} thread(s), grouped by core and sorted highest priority first within each core (${order}). Ranks are per core; ties share a rank and are marked "shared".${unknown ? ` ${unknown} priority(ies) unknown, listed last in their group.` : ""}</p>` +
+    const measured = T.filter((t) => t.stack_used != null).length;
+    $("#tasks-body").innerHTML = `<p class="hint">${fmt(T.length)} thread(s), grouped by core and sorted highest priority first within each core (${order}). Ranks are per core; ties share a rank and are marked "shared".${unknown ? ` ${unknown} priority(ies) unknown, listed last in their group.` : ""}
+      ${measured ? `Stack use is measured for ${measured} thread(s) (<code>[stack_used]</code> hints).` : "Stack use is not measured; add peaks under <code>[stack_used]</code> in the hints file to check the stack sizes."}</p>` +
       `<table class="t"><thead><tr><th class="num">Rank</th><th>Task</th><th>Component</th><th>Type</th><th class="num">Priority</th><th class="num">Stack</th><th class="num">Queue</th><th>Role</th></tr></thead><tbody>` +
       body + "</tbody></table>";
     wireClicks($("#tasks-body"));

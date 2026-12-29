@@ -8,6 +8,11 @@ Example ``sizer-hints.toml``::
     event_burst = 20       # events emitted back-to-back in a burst
     burst_cycles = 2       # downlink cycles of backlog a ComQueue entry should absorb
     ram_budget = "512 KiB" # RAM the target has for the sized resources (bytes, or K/M/G with optional iB/B)
+    stack_margin = 2.0     # suggested stack = measured peak x this, rounded up to 4 KiB
+    stack_page_size = 4096 # POSIX page size stacks are rounded down to (0 turns the POSIX stack checks off)
+
+    [stack_used]           # measured peak stack use per thread (bytes or K/M)
+    "Ref.cmdSeq" = "12K"
 
     [burst]                # messages arriving at once on an async input port
     "CdhCore.cmdDisp.seqCmdBuff" = 2
@@ -50,6 +55,9 @@ class Options:
     ignore_targets: set[str] = field(default_factory=set)
     ignore_findings: set[tuple[str, str]] = field(default_factory=set)  # (rule, target)
     ram_budget: Optional[int] = None  # bytes
+    stack_used: dict[str, int] = field(default_factory=dict)  # measured peak stack use per thread, bytes
+    stack_margin: float = 2.0
+    stack_page_size: Optional[int] = None  # None: 4096 on POSIX toolchains; 0: no POSIX stack checks
     hints_file: Optional[str] = None
 
 
@@ -83,6 +91,11 @@ def load_hints(path: Optional[str], opts: Optional[Options] = None) -> Options:
         opts.lower_priority_is_higher = bool(data["lower_priority_is_higher"])
     if "ram_budget" in data:
         opts.ram_budget = parse_size(data["ram_budget"])
+    if "stack_margin" in data:
+        opts.stack_margin = float(data["stack_margin"])
+    if "stack_page_size" in data:
+        opts.stack_page_size = int(data["stack_page_size"])
+    opts.stack_used.update({k: parse_size(v) for k, v in data.get("stack_used", {}).items()})
     for key in ("event_burst", "burst_cycles"):
         if key in data:
             setattr(opts, key, int(data[key]))

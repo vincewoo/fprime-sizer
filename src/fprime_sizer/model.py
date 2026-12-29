@@ -198,7 +198,7 @@ class Finding:
     suggested: Optional[Any] = None
     unit: str = ""
     rationale: str = ""
-    evidence: str = "static"  # static | telemetry | static+telemetry
+    evidence: str = "static"  # static | telemetry | static+telemetry | measured (hints)
     hint: str = ""  # ready-to-paste hints-file TOML that answers or accepts this finding
     # The parts of the target this finding is about: allocator instances of a buffer pool, or "port[index]"
     # entries of a ComQueue. Empty means the whole target. Used to place findings on paths.

@@ -49,12 +49,16 @@ lower_priority_is_higher = true  # VxWorks-style priorities (auto-detected from 
 event_burst = 20                 # events emitted back-to-back
 burst_cycles = 2                 # downlink cycles a ComQueue entry should absorb
 ram_budget = "512 KiB"           # RAM the target has for the sized resources
+stack_margin = 2.0               # suggested stack = measured peak x this
 
 [burst]                          # messages arriving at once on an async input port
 "CdhCore.cmdDisp.seqCmdBuff" = 2
 
 [alloc]                          # largest buffer (bytes) an allocator requests
 "DataProducts.dpMgr" = 8192
+
+[stack_used]                     # measured peak stack use per thread
+"Ref.cmdSeq" = "12K"
 
 [ignore]
 rules = ["Q002"]
@@ -70,7 +74,15 @@ findings = ["Q005 Ref.comQueue"]</code></pre>
 <tr><td><code>event_burst</code></td><td>10</td><td>Events emitted back-to-back in a burst. Sizes the ComQueue events entry.</td></tr>
 <tr><td><code>burst_cycles</code></td><td>2</td><td>Downlink cycles of backlog a ComQueue entry should absorb.</td></tr>
 <tr><td><code>ram_budget</code></td><td>none</td><td>RAM the target has for the sized resources: bytes, or a string with a K, M or G suffix such as <code>"512 KiB"</code>. Enables the M014 and M015 checks. <code>--ram-budget</code> overrides it.</td></tr>
+<tr><td><code>stack_margin</code></td><td>2.0</td><td>Suggested stack size = measured peak (<code>[stack_used]</code>) × this, rounded up to 4 KiB.</td></tr>
+<tr><td><code>stack_page_size</code></td><td>4096 (POSIX)</td><td>Page size that <code>Os::Posix::Task</code> rounds stack sizes down to. Off (0) for VxWorks toolchains; set 0 to turn the POSIX stack checks (S002, S003) off, or 16384 for 16 KiB pages (Apple silicon).</td></tr>
 </table></div>
+
+<h2 id="stack-used"><code>[stack_used]</code>: measured stack use</h2>
+<p>The peak stack use of a thread, keyed by instance name, in bytes or with a K or M suffix. Measure on the target under load: <code>uxTaskGetStackHighWaterMark</code> on FreeRTOS, <code>checkStack</code> on VxWorks, or on Linux fill each stack with a pattern at start-up and find the deepest overwrite. With a measurement, the sizer checks the stack (S004 to S006), suggests a size, and shows the use in the report's task table. The S007 finding's <strong>Copy hint</strong> button gives a table with every thread to fill in.</p>
+<pre><code>[stack_used]
+"Ref.cmdSeq" = "12K"
+"CdhCore.cmdDisp" = 9800</code></pre>
 
 <h2 id="burst-async-input-bursts"><code>[burst]</code>: async input bursts</h2>
 <p>The number of messages that can arrive at once on one async input port, keyed <code>"Instance.port"</code>. Use it

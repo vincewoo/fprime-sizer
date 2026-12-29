@@ -804,18 +804,22 @@ def _fill_component(ld: _Loader, inst: Instance, comp, enum_size: int, index_siz
             inst.settings["msg_size_partial"] = True
 
 
-# Passive drivers that run their own thread: argument positions of (priority, cpu) in their start() call.
+# Passive drivers that run their own thread: argument positions of (priority, cpu, stack size) in their start() call.
 DRIVER_THREAD_ARGS = {
-    "Drv.PosixUartDriver": (0, 2),
-    "VxWorksDrv.VxWorksUartDriver": (0, 2),
-    "Drv.TcpClient": (1, 3),
-    "Drv.TcpServer": (1, 3),
-    "Drv.Udp": (1, 3),
+    "Drv.PosixUartDriver": (0, 2, 1),
+    "VxWorksDrv.VxWorksUartDriver": (0, 2, 1),
+    "Drv.TcpClient": (1, 3, 2),
+    "Drv.TcpServer": (1, 3, 2),
+    "Drv.Udp": (1, 3, 2),
 }
 
 
 def _driver_thread(inst: Instance, res: Callable[[str], Optional[int]]) -> None:
-    """Record a driver's read thread (priority, cpu) from its start() call."""
+    """Record a driver's read thread (priority, cpu, stack) from its start() call.
+
+    ``stack`` is None when the call leaves it out or passes ``Os::Task::TASK_DEFAULT`` (the OS default stack), and
+    ``stack_expr`` keeps the argument as written when it could not be evaluated.
+    """
     spec = DRIVER_THREAD_ARGS.get(inst.component)
     calls = inst.settings.get("calls", {}).get("start")
     if inst.kind != "passive" or spec is None or not calls:
@@ -823,7 +827,12 @@ def _driver_thread(inst: Instance, res: Callable[[str], Optional[int]]) -> None:
     args = calls[0]
     prio = cppexpr.evaluate(args[spec[0]], res) if len(args) > spec[0] else None
     cpu = cppexpr.evaluate(args[spec[1]], res) if len(args) > spec[1] else None
-    inst.settings["thread"] = {"priority": prio, "cpu": cpu if cpu is not None and cpu >= 0 else None}
+    stack_arg = args[spec[2]].strip() if len(args) > spec[2] else ""
+    default = not stack_arg or stack_arg.replace("::", ".").endswith("TASK_DEFAULT")
+    stack = None if default else cppexpr.evaluate(stack_arg, res)
+    inst.settings["thread"] = {"priority": prio, "cpu": cpu if cpu is not None and cpu >= 0 else None,
+                               "stack": stack if stack and stack > 0 else None, "stack_default": default,
+                               "stack_expr": None if default or stack else stack_arg}
 
 
 def _buffer_forwards(ld: _Loader, comp, cache: dict[str, dict[str, list[str]]]) -> dict[str, list[str]]:

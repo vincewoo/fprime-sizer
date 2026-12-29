@@ -187,6 +187,10 @@ when there is one.</p>
 scheduler chooses), members in call order (async members are marked), and findings; hover a finding for its full
 text. Rates are only exact when you pass <code>--base-rate-hz</code>; otherwise a 1 Hz tick is assumed and
 timing checks are skipped.</p>
+<p>Below it, <strong>Task priorities</strong> lists every thread (active components and driver read threads) by core
+and priority, with its stack size and queue depth. A thread with no stack size shows <em>OS default</em>. For threads
+measured under <code>[stack_used]</code> in the hints file, the stack column adds the peak use, its share of the stack,
+the suggested size and a status.</p>
 
 <h2 id="config-tables">Config &amp; tables</h2>
 <figure><img src="assets/img/tables.webp" width="1280" height="800" loading="lazy" alt="Framework tables and configuration values.">
