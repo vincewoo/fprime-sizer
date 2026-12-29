@@ -53,6 +53,7 @@ def to_dict(result: Result) -> dict[str, Any]:
             "margin": result.options.margin,
             "event_burst": result.options.event_burst,
             "burst_cycles": result.options.burst_cycles,
+            "ram_budget": result.options.ram_budget,
             "hints_file": result.options.hints_file,
         },
         "summary": result.counts(),

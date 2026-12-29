@@ -106,6 +106,21 @@ default defined, and a name defined in two headers the build uses.</p>
 the driver's dividers and <code>base_rate_hz</code>. With telemetry, <code>RgMaxTime</code> is compared with the period
 and <code>RgCycleSlips</code> is checked for slips.</p>
 
+<h2 id="memory">Memory estimate</h2>
+<p>The memory total adds up the RAM the sizer models, each with an approximate per-entry overhead:</p>
+<ul>
+  <li><strong>Queues</strong>: depth × (largest message + overhead). <strong>Stacks</strong>: each active component's stack size.</li>
+  <li><strong>Buffer pools</strong> and <strong>ComQueue</strong> entries, as sized on their tabs. <strong>Static memory</strong> blocks on baremetal designs.</li>
+  <li><strong>Framework tables</strong>: TlmChan's two copies of its hash buckets, PrmDb's active and staging databases
+  (<code>PRMDB_NUM_DB_ENTRIES</code> × (<code>FW_PARAM_BUFFER_MAX_SIZE</code> + overhead) each), CmdDispatcher's dispatch and
+  sequence tables, and TlmPacketizer's channel table (<code>MAX_PACKETIZER_CHANNELS</code>).</li>
+  <li><strong>Component buffers</strong>: FrameAccumulator's frame buffer, FileDownlink's internal buffer and TlmPacketizer's
+  packet buffers (<code>MAX_PACKETIZER_PACKETS</code> × <code>FW_COM_BUFFER_MAX_SIZE</code>).</li>
+</ul>
+<p>Code, other globals and the heap the OS and libraries use are not counted. With <code>--ram-budget</code> (or
+<code>ram_budget</code> in the hints file) the total is checked against the budget: over it is an error (M014), within 10 %
+a warning (M015). Both say what the total would be if every suggested size were applied.</p>
+
 <h2 id="limitations">Limitations</h2>
 <ul>
   <li>F´ v4.x only.</li>

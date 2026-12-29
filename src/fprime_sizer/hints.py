@@ -7,6 +7,7 @@ Example ``sizer-hints.toml``::
     lower_priority_is_higher = true   # VxWorks-style priorities (auto-detected from settings.ini toolchain)
     event_burst = 20       # events emitted back-to-back in a burst
     burst_cycles = 2       # downlink cycles of backlog a ComQueue entry should absorb
+    ram_budget = "512 KiB" # RAM the target has for the sized resources (bytes, or K/M/G with optional iB/B)
 
     [burst]                # messages arriving at once on an async input port
     "CdhCore.cmdDisp.seqCmdBuff" = 2
@@ -22,6 +23,7 @@ Example ``sizer-hints.toml``::
 
 from __future__ import annotations
 
+import re
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -47,7 +49,25 @@ class Options:
     ignore_rules: set[str] = field(default_factory=set)
     ignore_targets: set[str] = field(default_factory=set)
     ignore_findings: set[tuple[str, str]] = field(default_factory=set)  # (rule, target)
+    ram_budget: Optional[int] = None  # bytes
     hints_file: Optional[str] = None
+
+
+_SIZE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*([kmg]?)(?:i?b)?\s*$", re.I)
+
+
+def parse_size(value: "str | int | float") -> int:
+    """Bytes from 4096, "4096", "512K", "512 KiB", "1.5M" or "2MB" (K, M and G are powers of 1024)."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        n = float(value)
+    else:
+        m = _SIZE.match(str(value))
+        if not m:
+            raise ValueError(f"cannot read {value!r} as a size; use bytes or a K, M or G suffix, e.g. 512K or 2MiB")
+        n = float(m.group(1)) * 1024 ** " kmg".index(m.group(2).lower() or " ")
+    if n <= 0:
+        raise ValueError(f"size must be positive, got {value!r}")
+    return int(n)
 
 
 def load_hints(path: Optional[str], opts: Optional[Options] = None) -> Options:
@@ -61,6 +81,8 @@ def load_hints(path: Optional[str], opts: Optional[Options] = None) -> Options:
             setattr(opts, key, float(data[key]))
     if "lower_priority_is_higher" in data:
         opts.lower_priority_is_higher = bool(data["lower_priority_is_higher"])
+    if "ram_budget" in data:
+        opts.ram_budget = parse_size(data["ram_budget"])
     for key in ("event_burst", "burst_cycles"):
         if key in data:
             setattr(opts, key, int(data[key]))

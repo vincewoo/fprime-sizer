@@ -58,7 +58,7 @@
   <div class="feature"><h3>ComQueue</h3><p>Depth of each priority-queue entry against the packets its source produces per downlink cycle.</p></div>
   <div class="feature"><h3>Framework tables</h3><p>Command dispatch and sequencer tables, TlmChan hash buckets, PrmDb entries and <code>FW_*_BUFFER_MAX_SIZE</code>.</p></div>
   <div class="feature"><h3>Rate groups</h3><p>Rate-monotonic priorities, and with telemetry, execution time against the period and cycle slips.</p></div>
-  <div class="feature"><h3>Memory</h3><p>Estimated static RAM of queues, stacks, pools, ComQueue and the telemetry store, with possible savings.</p></div>
+  <div class="feature"><h3>Memory</h3><p>Estimated static RAM of queues, stacks, pools, ComQueue and framework tables, with possible savings and an optional RAM budget check.</p></div>
 </div>
 <p>It works from source: <strong>no Java and no <code>fprime-util generate</code> build step</strong>. The FPP model is read
 with the native <code>fprime-fpp-python</code> bindings, the same analyzer F´ v4 builds with. Add a GDS log and it

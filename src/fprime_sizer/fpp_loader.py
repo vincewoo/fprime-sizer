@@ -26,7 +26,7 @@ FPP_CONSTANTS = [
     "FW_INTERNAL_INTERFACE_STRING_MAX_SIZE", "FW_QUEUE_SIMPLE_QUEUE_ENTRIES", "ComQueueComPorts", "ComQueueBufferPorts",
     "CmdDispatcherSequencePorts", "CmdDispatcherComponentCommandPorts", "HealthPingPorts", "Svc.Ccsds.TmDataFieldSize",
     "ComCfg.AosMaxFrameFixedSize", "ComCfg.TmFrameFixedSize", "ComCfg.TcMaxFrameFixedSize",
-    "StaticMemoryAllocations", "Samd21.StaticPrmDbConfig.RECORD_VALUE_SIZE",
+    "StaticMemoryAllocations", "Samd21.StaticPrmDbConfig.RECORD_VALUE_SIZE", "Svc.MAX_PACKETIZER_PACKETS",
 ]
 
 # Telemetry channels a component only writes when a C++ config flag is true: (component, channel) -> flag.

@@ -11,6 +11,7 @@ import math
 import re
 from collections import defaultdict
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Optional
 
 from . import knowledge, paths
@@ -25,6 +26,14 @@ BUFFER_STRUCT_OVERHEAD = 40  # sizeof(AllocatedBuffer) per BufferManager buffer 
 FW_BUFFER_SIZE = 32  # sizeof(Fw::Buffer) stored by ComQueue buffer queues (approx.)
 COM_ENTRY_OVERHEAD = 16  # Fw::ComBuffer object overhead beyond its data (approx.)
 TLM_ENTRY_OVERHEAD = 24  # TlmChan bucket bookkeeping (id, time, flags) beyond the TlmBuffer
+PRM_ENTRY_OVERHEAD = 48  # PrmDb entry beyond the value: Fw::ParamBuffer object, id and ArrayMap bookkeeping (approx.)
+CMD_DISPATCH_ENTRY = 40  # CmdDispatcher opcode -> port red-black tree node (approx.)
+CMD_SEQ_ENTRY = 24  # CmdDispatcher sequence tracker entry: key, opcode, context, port (approx.)
+PACKETIZER_PACKET_OVERHEAD = 48  # TlmPacketizer fill buffer beyond its ComBuffer data: time, ids, flags (approx.)
+PACKETIZER_CHANNEL_ENTRY = 72  # TlmPacketizer per channel slot: TlmEntry, tree node and membership (approx.)
+DEFAULT_PACKETIZER_CHANNELS = 200  # MAX_PACKETIZER_CHANNELS in F´'s default TlmPacketizerCfg.hpp
+DEFAULT_PACKETIZER_PACKETS = 50  # MAX_PACKETIZER_PACKETS in F´'s default TlmPacketizerCfg.fpp
+RAM_BUDGET_WARN = 0.9  # warn when the estimate reaches this fraction of the RAM budget
 WASTE_THRESHOLD = 4096  # bytes: below this, oversizing is not worth reporting
 
 # Components whose input buffer is consumed (copied/stored) rather than passed on.
@@ -186,7 +195,8 @@ class _Analyzer:
         self.task_layout()
         self.task_table()
         self.static_components()
-        self.misc_memory()
+        self.component_memory()
+        self.ram_budget()
         self.build_checks()
         order = {"error": 0, "warning": 1, "info": 2}
         self.r.findings.sort(key=lambda f: (order.get(f.severity, 3), f.category, f.target, f.rule))
@@ -803,7 +813,7 @@ class _Analyzer:
                       f"TLMCHAN_MAX_ENTRIES_PER_RUN = {per_run} < {channels} channels: when everything updates, extra samples are dropped each run.",
                       current=per_run, suggested=channels)
         self.table("PRMDB_NUM_DB_ENTRIES", params, f"{params} parameters", has("Svc.PrmDb"), "error", "T004", "T004",
-                   entry_bytes=(self.const("FW_PARAM_BUFFER_MAX_SIZE", 0) or 0) + 8)
+                   entry_bytes=(self.const("FW_PARAM_BUFFER_MAX_SIZE", 0) or 0) + PRM_ENTRY_OVERHEAD, copies=self.prmdb_copies())
         # Framework buffer maxima vs largest serialized payloads
         checks = [
             ("FW_CMD_ARG_BUFFER_MAX_SIZE", "max_command_args", "command arguments"),
@@ -1101,16 +1111,73 @@ class _Analyzer:
         self.r.lower_priority_is_higher = inverted
 
     # ------------------------------------------------------------------ other memory
-    def misc_memory(self) -> None:
+    # ------------------------------------------------------------------ component memory
+    def prmdb_copies(self) -> int:
+        """PrmDb keeps an active and a staging database (for file loads) since F´ v4; older code keeps one."""
+        root = self.dep.fprime_root
+        try:
+            text = (Path(root) / "Svc" / "PrmDb" / "PrmDbImpl.hpp").read_text(errors="ignore") if root else ""
+        except OSError:
+            text = ""
+        return 1 if text and "m_stagingDb" not in text else 2
+
+    def component_memory(self) -> None:
+        """Fixed storage inside framework components, sized by configuration: tables and internal buffers."""
         for inst in self.dep.by_component("Svc.FrameAccumulator"):
             for args in inst.settings.get("calls", {}).get("configure", []):
                 if len(args) > 3 and args[3] in inst.settings.get("resolved_args", {}):
-                    self.mem(inst.group, "frame buffers", inst.name, inst.settings["resolved_args"][args[3]])
+                    self.mem(inst.group, "component buffers", inst.name, inst.settings["resolved_args"][args[3]])
         buckets = self.dep.config.get("TLMCHAN_HASH_BUCKETS")
         for inst in self.dep.by_component("Svc.TlmChan"):
             if buckets:
                 per = (self.const("FW_TLM_BUFFER_MAX_SIZE", 0) or 0) + TLM_ENTRY_OVERHEAD
-                self.mem(inst.group, "telemetry store", inst.name, 2 * buckets * per)
+                self.mem(inst.group, "framework tables", inst.name, 2 * buckets * per)
+        entries = self.dep.config.get("PRMDB_NUM_DB_ENTRIES")
+        if entries:
+            per = (self.const("FW_PARAM_BUFFER_MAX_SIZE", 0) or 0) + PRM_ENTRY_OVERHEAD
+            for inst in self.dep.by_component("Svc.PrmDb"):
+                self.mem(inst.group, "framework tables", inst.name, self.prmdb_copies() * entries * per)
+        dispatch = self.dep.config.get("CMD_DISPATCHER_DISPATCH_TABLE_SIZE") or 0
+        seq = self.dep.config.get("CMD_DISPATCHER_SEQUENCER_TABLE_SIZE") or 0
+        for inst in self.dep.by_component("Svc.CommandDispatcher"):
+            self.mem(inst.group, "framework tables", inst.name, dispatch * CMD_DISPATCH_ENTRY + seq * CMD_SEQ_ENTRY)
+        com = self.const("FW_COM_BUFFER_MAX_SIZE")
+        packets = self.const("Svc.MAX_PACKETIZER_PACKETS", DEFAULT_PACKETIZER_PACKETS)
+        channels = self.dep.config.get("MAX_PACKETIZER_CHANNELS", DEFAULT_PACKETIZER_CHANNELS)
+        for inst in self.dep.by_component("Svc.TlmPacketizer"):
+            if com:
+                self.mem(inst.group, "component buffers", inst.name, packets * (com + COM_ENTRY_OVERHEAD + PACKETIZER_PACKET_OVERHEAD))
+            self.mem(inst.group, "framework tables", inst.name, channels * PACKETIZER_CHANNEL_ENTRY)
+        fdl = self.dep.config.get("FILEDOWNLINK_INTERNAL_BUFFER_SIZE")
+        for inst in self.dep.by_component("Svc.FileDownlink"):
+            self.mem(inst.group, "component buffers", inst.name, fdl)
+
+    def ram_budget(self) -> None:
+        """Compare the memory estimate with the RAM the target has for it (--ram-budget / ram_budget hint)."""
+        budget = self.opts.ram_budget
+        if not budget:
+            return
+        total = sum(m["bytes"] for m in self.r.memory)
+        by_cat: dict[str, int] = defaultdict(int)
+        for m in self.r.memory:
+            by_cat[m["category"]] += m["bytes"]
+        top = ", ".join(f"{c} {_kb(v)}" for c, v in sorted(by_cat.items(), key=lambda kv: -kv[1])[:3])
+        delta = sum(m["suggested"] - m["bytes"] for m in self.r.memory if m["suggested"] is not None)
+        at_sugg = total + delta
+        change = (f" Applying every suggested size would bring it to ~{_kb(at_sugg)} "
+                  f"({'within' if at_sugg <= budget else 'still over'} budget)." if delta else "")
+        pct = 100 * total / budget
+        rationale = ("The estimate counts the RAM the sizer models (queues, stacks, buffer pools, ComQueue, framework tables and "
+                     "component buffers), with approximate overheads. Code, other globals and the heap the OS and libraries use "
+                     "are not included, so leave headroom for them in the budget.")
+        if total > budget:
+            self.find("M014", "error", "memory", "RAM", "Estimated RAM exceeds the budget",
+                      f"Estimated RAM is {_kb(total)}, {_kb(total - budget)} over the {_kb(budget)} budget ({pct:.0f}%). "
+                      f"Largest: {top}.{change}", current=total, suggested=budget, unit="B", rationale=rationale)
+        elif total >= RAM_BUDGET_WARN * budget:
+            self.find("M015", "warning", "memory", "RAM", "Estimated RAM close to the budget",
+                      f"Estimated RAM is {_kb(total)} of the {_kb(budget)} budget ({pct:.0f}%), {_kb(budget - total)} to spare. "
+                      f"Largest: {top}.{change}", current=total, unit="B", rationale=rationale)
 
 
 def _forward(c) -> bool:
@@ -1137,4 +1204,9 @@ def memory_summary(result: Result) -> dict[str, Any]:
     for m in result.memory:
         by_cat[m["category"]] += m["bytes"]
         by_group[m["group"]][m["category"]] += m["bytes"]
-    return {"total": sum(by_cat.values()), "by_category": dict(by_cat), "by_group": {g: dict(v) for g, v in by_group.items()}}
+    total = sum(by_cat.values())
+    at_suggested = total + sum(m["suggested"] - m["bytes"] for m in result.memory if m["suggested"] is not None)
+    budget = result.options.ram_budget
+    return {"total": total, "at_suggested": at_suggested, "budget": budget,
+            "budget_used": (total / budget) if budget else None,
+            "by_category": dict(by_cat), "by_group": {g: dict(v) for g, v in by_group.items()}}

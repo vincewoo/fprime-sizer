@@ -53,10 +53,11 @@ to the report's URL to open that tab, for example in a review comment. A single 
 <figure><img src="assets/img/overview.webp" width="1280" height="800" loading="lazy" alt="Overview tab with tiles, the memory chart and findings.">
 <figcaption><a class="open-demo" href="examples/ref-undersized-report.html#overview">Open in the demo →</a></figcaption></figure>
 <ul>
-  <li><strong>Tiles</strong>: estimated RAM of the sized resources, savings available from oversized items, the number of
+  <li><strong>Tiles</strong>: estimated RAM of the sized resources (with <code>--ram-budget</code>, the share of the budget it uses), savings available from oversized items, the number of
   undersized items, and the number of queues, pools and ComQueue entries.</li>
   <li><strong>Memory used by sized resources</strong>: one stacked bar per subtopology, split into queues, stacks,
-  buffer pools, ComQueue, the telemetry store and frame buffers. Hover a segment for its value; <em>Table view</em> lists every entry.</li>
+  buffer pools, ComQueue, framework tables (TlmChan, PrmDb, CmdDispatcher, TlmPacketizer) and component buffers. Hover a segment for its value; <em>Table view</em> lists every entry.
+  With a RAM budget, a bar above shows the whole estimate by category against it: the solid line marks the budget and a dashed line the total at suggested sizes.</li>
   <li><strong>Findings</strong>: every finding, filterable by severity and category. Each shows the rule ID, the current
   and suggested value (for example <code>768 → 1,024 B</code>), the explanation, and the basis for the estimate. When the finding sizes a config value, a <em>set in</em> line names the constant
   or header and the file and line it comes from, so you know what to edit.
