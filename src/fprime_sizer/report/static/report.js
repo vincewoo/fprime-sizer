@@ -76,6 +76,7 @@
   document.title = `F´ sizing: ${dep.topology}`;
   $("#h-sub").textContent = `${D.instances.length} instances · ${D.connections.length} connections · ${dep.fpp_files} FPP files · margin ×${D.options.margin}` +
     (D.telemetry ? ` · telemetry: ${D.telemetry.lines.toLocaleString()} samples from ${D.telemetry.sources.map((s) => s.split("/").pop()).join(", ")}` : " · static analysis only (no telemetry)") +
+    (D.events ? ` · events: ${D.events.lines.toLocaleString()} from ${D.events.sources.map((s) => s.split("/").pop()).join(", ")}` : "") +
     (dep.build_dir ? ` · as built in ${dep.build_dir.split("/").pop()}` : " · source tree (no build directory)");
   // Where the sources came from (git), and a warning when inputs had uncommitted edits.
   const B = D.build || { repos: [] };
@@ -186,7 +187,7 @@
   const itemByTarget = {};
   for (const i of D.items) (itemByTarget[i.target] = itemByTarget[i.target] || []).push(i);
   const ITEM_TAB = { queue: "queues", "buffer-pool": "buffers", "buffer-bin": "buffers", comqueue: "comqueue", table: "tables", "static-memory": "static", "tlm-packet": "static" };
-  const CATEGORY_TAB = { queue: "queues", buffer: "buffers", comqueue: "comqueue", rategroup: "rategroups", table: "tables", config: "tables", memory: "static", stack: "rategroups" };
+  const CATEGORY_TAB = { queue: "queues", buffer: "buffers", comqueue: "comqueue", rategroup: "rategroups", table: "tables", config: "tables", memory: "static", stack: "rategroups", health: "rategroups" };
   // The tab that shows a finding's target: rate groups by name, then the target's sizing item, then the category.
   function findingTab(f) {
     if (f.rule === "M014" || f.rule === "M015") return "overview";
@@ -230,7 +231,12 @@
       ? `<div class="cs">${fmt(f.current)} <span class="arrow">→</span> <b>${fmt(f.suggested)}</b> ${esc(f.unit || "")}${before}</div>` : "<div></div>";
     const go = i != null ? ` clickable" data-fi="${i}" title="Open ${esc(f.target)} in the ${esc(TAB_LABEL[findingTab(f)] || "report")} tab` : "";
     return `<div class="finding${go}"><div>${sevBadge(f.severity)}${changeBadge(i)}<div class="meta">${esc(f.rule)} · ${esc(f.category)}${f.evidence !== "static" ? " · " + esc(f.evidence) : ""}</div></div>
-      <div><div class="ttl">${esc(f.title)} <span class="meta mono">${esc(f.target)}</span></div><div class="msg">${esc(f.message)}</div>${f.rationale ? `<div class="why">${esc(f.rationale)}</div>` : ""}${(f.config_refs || []).map((r) => `<div class="why where">${esc(r.key)} ${whereHTML(r)}</div>`).join("")}${hintHTML(f, (opts || {}).noPath ? null : i)}</div>${cs}</div>`;
+      <div><div class="ttl">${esc(f.title)} <span class="meta mono">${esc(f.target)}</span></div><div class="msg">${esc(f.message)}</div>${f.rationale ? `<div class="why">${esc(f.rationale)}</div>` : ""}${(f.config_refs || []).map((r) => `<div class="why where">${esc(r.key)} ${whereHTML(r)}</div>`).join("")}${eventsHTML(f)}${hintHTML(f, (opts || {}).noPath ? null : i)}</div>${cs}</div>`;
+  }
+  // GDS events from the run that back a finding up (E rules already describe their own events in the message).
+  function eventsHTML(f) {
+    if (!(f.events || []).length || /^E\d/.test(f.rule)) return "";
+    return `<div class="why seen">Seen in the run: ${f.events.map((e) => `<span class="mono" title="${esc(e.message)}">${esc(e.name)}</span> ×${e.count}`).join(", ")}</div>`;
   }
   // True when an override actually changes the value (a whole replaced file also repeats unchanged values).
   const changes = (src, value) => (src.overrides || []).some((o) => o.value == null || value == null || o.value !== value);
@@ -322,6 +328,20 @@
       <span class="chg chg-changed">${n.changed} changed</span> <span class="small">${n.unchanged} unchanged</span>`;
     $("#cmp-banner").hidden = false;
   }
+  // Warning and fatal events from the GDS event logs, and which checks used them.
+  (function eventsCard() {
+    const E = D.events;
+    if (!E) return;
+    const rows = E.warnings;
+    const sevCls = { FATAL: "error", WARNING_HI: "error", WARNING_LO: "warning" };
+    $("#events-body").innerHTML = rows.length
+      ? `<table class="t"><thead><tr><th>Event</th><th>Severity</th><th class="num">Count</th><th>First</th><th>Last</th><th>Used by</th><th>Message</th></tr></thead><tbody>` +
+        rows.map((r) => `<tr><td class="mono">${esc(r.name)}</td><td>${sevCls[r.severity] ? `<span class="status"><span class="sev-dot" style="background:var(${SEV[sevCls[r.severity]].color})"></span>${esc(r.severity)}</span>` : esc(r.severity)}</td>
+          <td class="num">${fmt(r.count)}</td><td class="mono small nowrap">${esc(r.first)}</td><td class="mono small nowrap">${esc(r.last)}</td>
+          <td>${r.rules.length ? `<span class="mono">${esc(r.rules.join(", "))}</span>` : '<span class="small">not used</span>'}</td><td class="small">${esc(r.message)}</td></tr>`).join("") + "</tbody></table>"
+      : `<p class="hint">✓ No warning or fatal events in ${fmt(E.lines)} events.</p>`;
+    $("#events-card").hidden = false;
+  })();
   (function findings() {
     const cats = [...new Set(D.findings.map((f) => f.category))].sort();
     $("#find-filters").innerHTML = ["error", "warning", "info"].map((s) => `<label><input type="checkbox" data-sev="${s}" checked> ${sevBadge(s)}</label>`).join("") +
@@ -629,7 +649,9 @@
     <li><b>Tables</b>: CMD_DISPATCHER_DISPATCH_TABLE_SIZE ≥ opcodes, TLMCHAN_HASH_BUCKETS ≥ channels, PRMDB_NUM_DB_ENTRIES ≥ parameters; FW_*_BUFFER_MAX_SIZE ≥ largest serialized payload.</li>
     <li><b>Memory</b> estimates use approximate per-item overheads; they show where RAM goes rather than exact byte counts.</li>
     <li>Suggested = needed × margin ${D.options.margin}, rounded up.</li></ul>
+    <li><b>GDS events</b>: warning events that show a limit was hit in the run (rules E001–E012) are findings of their own and are attached to the findings that predicted them. Throttled events (such as NoBuffsAvailable) undercount repeats.</li>
     ${D.telemetry ? `<h3>Telemetry</h3><ul>${D.telemetry.sources.map((s) => `<li class="mono">${esc(s)}</li>`).join("")}</ul>` : ""}
+    ${D.events ? `<h3>Event logs</h3><ul>${D.events.sources.map((s) => `<li class="mono">${esc(s)}</li>`).join("")}</ul>` : ""}
     ${dep.notes.length ? `<h3>Ingestion notes</h3><ul>${dep.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>` : ""}
     <p class="small">Deployment: <span class="mono">${esc(dep.deployment_dir)}</span> · F´: <span class="mono">${esc(dep.fprime_root || "?")}</span>${D.options.hints_file ? ` · hints: <span class="mono">${esc(D.options.hints_file)}</span>` : ""} · ${esc(D.tool.name)} ${esc(D.tool.version)}</p>`;
 

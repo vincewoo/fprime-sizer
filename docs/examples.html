@@ -73,30 +73,35 @@ and the ten info findings are places where memory could be saved:</p>
 
 <h2 id="ref-with-sizing-mistakes">Ref with sizing mistakes</h2>
 <p><a href="examples/ref-undersized-report.html">Open the report</a>. This is a copy of <code>Ref</code> with seven values made smaller,
-analyzed together with <a href="examples/synthetic-channel.log">synthetic-channel.log</a> at a 10 Hz base rate:</p>
-<pre><code>fprime-sizer analyze Ref --telemetry synthetic-channel.log --base-rate-hz 10 --html ref-undersized-report.html</code></pre>
-<div class="note warn"><p><strong>The telemetry is synthetic.</strong> It was written by hand to show the
-telemetry-driven checks; it does not come from a real run.</p></div>
+analyzed together with <a href="examples/synthetic-channel.log">synthetic-channel.log</a> and
+<a href="examples/synthetic-event.log">synthetic-event.log</a> at a 10 Hz base rate:</p>
+<pre><code>fprime-sizer analyze Ref --telemetry synthetic-channel.log --events synthetic-event.log --base-rate-hz 10 --html ref-undersized-report.html</code></pre>
+<div class="note warn"><p><strong>The telemetry and events are synthetic.</strong> They were written by hand to show the
+telemetry- and event-driven checks; they do not come from a real run.</p></div>
 <p>Each change, and the findings that catch it:</p>
 <div class="table-wrap"><table>
 <tr><th>Change</th><th>Findings</th><th>Where to look</th></tr>
 <tr><td>ComCcsds buffer bins: <code>commsBuffSize</code> 2048 → 512, <code>commsFileBuffSize</code> 3000 → 768, <code>commsFileBuffCount</code> 30 → 8</td>
   <td><span class="dot crit"></span><code>B001</code> the largest bin (768 B) is smaller than the 1024 B that frameAccumulator and comDriver request.<br>
-  <span class="dot crit"></span><code>B006</code> telemetry shows <code>NoBuffs</code> = 11.</td><td><a class="open-demo" href="examples/ref-undersized-report.html#buffers">Buffer pools →</a></td></tr>
+  <span class="dot crit"></span><code>B006</code> telemetry shows <code>NoBuffs</code> = 11.<br>
+  <span class="dot crit"></span><code>E001</code> / <code>E003</code> the event log has <code>NoBuffsAvailable</code> for 1024 B requests, and frameAccumulator's own <code>NoBufferAvailable</code>.</td><td><a class="open-demo" href="examples/ref-undersized-report.html#buffers">Buffer pools →</a></td></tr>
 <tr><td>ComQueue telemetry entry depth 500 → 12</td>
   <td><span class="dot warn"></span><code>C001</code> shallower than the ~32 packets expected per backlog.<br>
   <span class="dot warn"></span><code>C005</code> telemetry depth reached 12 of 12.<br>
-  <span class="dot crit"></span><code>C006</code> 15 packets dropped.</td><td><a class="open-demo" href="examples/ref-undersized-report.html#comqueue">ComQueue →</a></td></tr>
+  <span class="dot crit"></span><code>C006</code> 15 packets dropped.<br>
+  <span class="dot crit"></span><code>E004</code> the event log has <code>QueueOverflow</code> for that entry.</td><td><a class="open-demo" href="examples/ref-undersized-report.html#comqueue">ComQueue →</a></td></tr>
 <tr><td><code>CdhCore.health</code> queue 25 → 8</td>
   <td><span class="dot crit"></span><code>Q001</code> 13 pingers plus commands can send 14 messages at once, and the ports assert on overflow. Suggests 20.</td><td><a class="open-demo" href="examples/ref-undersized-report.html#queues">Queues →</a></td></tr>
 <tr><td><code>TLMCHAN_HASH_BUCKETS</code> 500 → 150</td>
   <td><span class="dot crit"></span><code>T003</code> 150 buckets for 190 channels.<br>
-  <span class="dot warn"></span><code>T003</code> <code>TLMCHAN_MAX_ENTRIES_PER_RUN</code> follows the bucket count, so channels are deferred.</td><td><a class="open-demo" href="examples/ref-undersized-report.html#tables">Config &amp; tables →</a></td></tr>
+  <span class="dot warn"></span><code>T003</code> <code>TLMCHAN_MAX_ENTRIES_PER_RUN</code> follows the bucket count, so channels are deferred.<br>
+  <span class="dot crit"></span><code>E007</code> the event log has <code>TlmChanBucketPoolExhausted</code>.</td><td><a class="open-demo" href="examples/ref-undersized-report.html#tables">Config &amp; tables →</a></td></tr>
 <tr><td><code>rateGroup1Comp</code> priority 43 → 40</td>
   <td><span class="dot warn"></span><code>R001</code> the 10 Hz group now has a lower priority than the 5 Hz and 2.5 Hz groups.</td><td><a class="open-demo" href="examples/ref-undersized-report.html#rategroups">Rate groups →</a></td></tr>
-<tr><td>(telemetry only)</td>
-  <td><span class="dot crit"></span><code>R002</code> one cycle slip in <code>rateGroup1Comp</code>.<br>
-  <span class="dot warn"></span><code>R003</code> <code>RgMaxTime</code> reached 87 % of the 100 ms period.</td><td><a class="open-demo" href="examples/ref-undersized-report.html#rategroups">Rate groups →</a></td></tr>
+<tr><td>(telemetry and events only)</td>
+  <td><span class="dot crit"></span><code>R002</code> one cycle slip in <code>rateGroup1Comp</code>, and <code>E010</code> its <code>RateGroupCycleSlip</code> event.<br>
+  <span class="dot warn"></span><code>R003</code> <code>RgMaxTime</code> reached 87 % of the 100 ms period.<br>
+  <span class="dot warn"></span><code>E011</code> <code>Ref.cmdSeq</code> answered a health ping late; its stack is nearly full (<code>S005</code>).</td><td><a class="open-demo" href="examples/ref-undersized-report.html#rategroups">Rate groups →</a></td></tr>
 </table></div>
 <p>The <code>B004</code> and <code>C004</code> savings from the first report are gone, because those settings are now
 too small instead of too large. The remaining infos are the same as before, and so is the <code>Q005</code> warning

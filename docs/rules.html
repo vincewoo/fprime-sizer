@@ -33,7 +33,7 @@
 <h4>Reference</h4>
 <a href="how-it-works.html">How sizes are estimated</a>
 <a href="rules.html" aria-current="page">Rules</a>
-<div class="toc"><a href="#queues">Queues</a><a href="#buffer-pools">Buffer pools</a><a href="#comqueue">ComQueue</a><a href="#framework-tables">Framework tables</a><a href="#rate-groups">Rate groups</a></div>
+<div class="toc"><a href="#queues">Queues</a><a href="#buffer-pools">Buffer pools</a><a href="#comqueue">ComQueue</a><a href="#framework-tables">Framework tables</a><a href="#rate-groups">Rate groups</a><a href="#events">GDS events</a></div>
 <a href="cli.html">Command line</a>
 </nav>
 <main>
@@ -130,6 +130,24 @@ can be silenced in the <a href="hints.html">hints file</a>.</p>
 <tr><td><code>S005</code></td><td>warning</td><td>Measured stack use at or above 80 % of the stack</td></tr>
 <tr><td><code>S006</code></td><td>info</td><td>Measured stack use at or below 25 % of the stack, and resizing saves at least 16 KiB</td></tr>
 <tr><td><code>S007</code></td><td>info</td><td>No stack is measured although stacks add up to 256 KiB or more; the hint lists every thread for <code>[stack_used]</code></td></tr>
+</table></div>
+
+<h2 id="events">GDS events</h2>
+<p>Only with an event log (<code>--events</code>, or the <code>event.log</code> in a <code>--telemetry</code> directory). Each event is also attached to the findings that predicted it, whose evidence then reads <code>static+events</code> or <code>telemetry+events</code>. See <a href="telemetry.html#event-logs">Event logs</a>.</p>
+<div class="table-wrap"><table>
+<tr><th>ID</th><th>Severity</th><th>Check</th></tr>
+<tr><td><code>E001</code></td><td>error</td><td>BufferManager <code>NoBuffsAvailable</code>: no free buffer for a request. The logged size tells whether the bin is too small or has too few buffers</td></tr>
+<tr><td><code>E002</code></td><td>warning</td><td>BufferManager <code>NullEmptyBuffer</code>: a client returned a null buffer, usually an unchecked failed allocation</td></tr>
+<tr><td><code>E003</code></td><td>error</td><td>A pool client logged a failed allocation (<code>NoBufferAvailable</code>, <code>NoBuffers</code>, <code>BufferAllocationFailed</code>)</td></tr>
+<tr><td><code>E004</code></td><td>error</td><td>ComQueue <code>QueueOverflow</code> for an entry (queue type and index)</td></tr>
+<tr><td><code>E005</code></td><td>error</td><td>BufferAccumulator <code>BA_QueueFull</code></td></tr>
+<tr><td><code>E006</code></td><td>error</td><td>CmdDispatcher <code>TooManyCommands</code>: <code>CMD_DISPATCHER_SEQUENCER_TABLE_SIZE</code> too small for the commands in flight</td></tr>
+<tr><td><code>E007</code></td><td>error</td><td>TlmChan <code>TlmChanBucketPoolExhausted</code>: <code>TLMCHAN_HASH_BUCKETS</code> reached</td></tr>
+<tr><td><code>E008</code></td><td>warning</td><td>TlmChan <code>TlmChanEpochProcessingCapReached</code>: <code>TLMCHAN_MAX_ENTRIES_PER_RUN</code> reached</td></tr>
+<tr><td><code>E009</code></td><td>error</td><td>PrmDb <code>PrmDbFull</code>: <code>PRMDB_NUM_DB_ENTRIES</code> reached</td></tr>
+<tr><td><code>E010</code></td><td>error</td><td>ActiveRateGroup <code>RateGroupCycleSlip</code></td></tr>
+<tr><td><code>E011</code></td><td>warning / error</td><td>Health <code>HLTH_PING_WARN</code> (warning) or <code>HLTH_PING_LATE</code> (error) for the instance the ping entry names</td></tr>
+<tr><td><code>E012</code></td><td>error</td><td><code>AF_ASSERT_*</code> in a <code>*ComponentAc.cpp</code> with status 8 (<code>Os::Queue</code> <code>FULL</code>): an async queue was full on an <code>assert</code> port</td></tr>
 </table></div>
 
 <h2 id="build">Build directory</h2>

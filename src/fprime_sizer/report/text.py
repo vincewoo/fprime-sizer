@@ -100,6 +100,12 @@ def render(result: Result, console: Optional[Console] = None, verbose: bool = Fa
               f"({len(dep.instances)} instances, {len(dep.connections)} connections, {dep.fpp_files} FPP files)")
     if result.telemetry:
         con.print(f"telemetry: {result.telemetry.lines} samples of {len(result.telemetry.channels)} channels")
+    if result.events:
+        ev = result.events
+        warn = ev.warnings()
+        used = sum(1 for st in warn if st.rules)
+        con.print(f"events: {ev.lines} events of {len(ev.events)} kinds, {len(warn)} warning/fatal kinds"
+                  + (f" ({used} used by the checks)" if warn else ""))
     _provenance(con, dep)
     for n in dep.notes:
         con.print(f"[dim]note: {n}[/dim]")
@@ -131,6 +137,9 @@ def render(result: Result, console: Optional[Console] = None, verbose: bool = Fa
         con.print(Padding(Text(f.message), (0, 0, 0, 4)))
         for ref in f.config_refs:
             con.print(Padding(Text(where_text(ref), style="dim"), (0, 0, 0, 4)))
+        if f.events and not f.rule.startswith("E"):
+            con.print(Padding(Text("seen in the run: " + ", ".join(f"{e['name']} ×{e['count']}" for e in f.events), style="dim"),
+                              (0, 0, 0, 4)))
         if f.rationale and verbose:
             con.print(Padding(Text("basis: " + f.rationale, style="dim"), (0, 0, 0, 4)))
         if f.hint and verbose:
@@ -143,6 +152,13 @@ def render(result: Result, console: Optional[Console] = None, verbose: bool = Fa
         style = "bold red" if used > 1 else ("yellow" if used >= 0.9 else "green")
         con.print(f"RAM budget {_bytes(mem['budget'])}: [{style}]{100 * used:.0f}% used[/]"
                   + (f", {_bytes(mem['at_suggested'])} at suggested sizes" if mem["at_suggested"] != mem["total"] else ""))
+    if verbose and result.events:
+        other = [st for st in result.events.warnings() if not st.rules]
+        if other:
+            con.print(f"Other warning events in the run ({len(other)}, not used by the checks):")
+            for st in sorted(other, key=lambda st: (-st.count, st.name)):
+                msg = st.messages.most_common(1)[0][0] if st.messages else ""
+                con.print(Padding(Text(f"{st.severity:<10} ×{st.count:<5} {st.name}  {msg}"), (0, 0, 0, 2)))
     con.print(f"[bold red]{c['error']} error(s)[/], [yellow]{c['warning']} warning(s)[/], [cyan]{c['info']} info[/]")
     if cmp:
         _comparison(con, cmp)

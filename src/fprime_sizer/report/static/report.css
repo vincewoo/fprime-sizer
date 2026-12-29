@@ -310,3 +310,4 @@ button.p-chip:focus-visible { outline: 2px solid var(--series-1); }
 .budget-line { position: absolute; top: -4px; bottom: -4px; width: 2px; margin-left: -1px; background: var(--text-primary); }
 .budget-sugg { position: absolute; top: 0; bottom: 0; width: 0; margin-left: -1px; border-left: 2px dashed var(--text-secondary); }
 .budget-bar .seg:hover { filter: brightness(1.1); outline: 2px solid var(--text-primary); }
+table.t td.nowrap { white-space: nowrap; }

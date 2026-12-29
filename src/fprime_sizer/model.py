@@ -198,7 +198,7 @@ class Finding:
     suggested: Optional[Any] = None
     unit: str = ""
     rationale: str = ""
-    evidence: str = "static"  # static | telemetry | static+telemetry | measured (hints)
+    evidence: str = "static"  # static | telemetry | events | measured (hints), joined with "+" when several
     hint: str = ""  # ready-to-paste hints-file TOML that answers or accepts this finding
     # The parts of the target this finding is about: allocator instances of a buffer pool, or "port[index]"
     # entries of a ComQueue. Empty means the whole target. Used to place findings on paths.
@@ -206,6 +206,8 @@ class Finding:
     # Config values the finding is about and where the build takes each from: {key, value, file, line, display, expr,
     # overrides}. Lets a reader check that the analysis and the deployment's build read the same definition.
     config_refs: list[dict[str, Any]] = field(default_factory=list)
+    # GDS events seen in the run that back the finding up: {name, severity, count, first, last, message}.
+    events: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass

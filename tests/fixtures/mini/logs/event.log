@@ -1,0 +1,9 @@
+2026-12-01T10:00:00.500000+00:00: Deploy.rg1.RateGroupStarted EventSeverity.ACTIVITY_HI : Rate group started.
+2026-12-01T10:00:01.000000+00:00: Deploy.pool.NoBuffsAvailable EventSeverity.WARNING_HI : No available buffers of size 200
+2026-12-01T10:00:01.200000+00:00: Deploy.pool.NoBuffsAvailable EventSeverity.WARNING_HI : No available buffers of size 200
+2026-12-01T10:00:02.000000+00:00: Deploy.comQueue.QueueOverflow (3328) (2(0)-1764583202:0) EventSeverity.WARNING_HI : The COM_QUEUE queue at index 0 overflowed
+2026-12-01T10:00:02.000000+00:00: Deploy.rg1.RateGroupCycleSlip EventSeverity.WARNING_HI : Rate group cycle slipped on cycle 17
+2026-12-01T10:00:03.000000+00:00: Deploy.health.HLTH_PING_WARN EventSeverity.WARNING_HI : Ping entry Deploy_w2 late warning
+2026-12-01T10:00:04.000000+00:00: Deploy.tlm.TlmChanBucketPoolExhausted EventSeverity.WARNING_HI : TlmChan bucket pool exhausted: dropping new telemetry ID 0xe01
+2026-12-01T10:00:05.000000+00:00: Deploy.consumer.SomethingOdd EventSeverity.WARNING_LO : not a sizing event
+not an event line
